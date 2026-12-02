@@ -8,12 +8,25 @@
   "lang": "he",
   "dir": "rtl",
   "background_color": "#f2f2f7",
-  "theme_color": "#007aff",
+  "theme_color": "#0d2f2b",
   "icons": [
     {
-      "src": "life-icon.png",
+      "src": "lifeos-icon-061-180.png",
       "sizes": "180x180",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "lifeos-icon-061-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "lifeos-icon-061-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }
