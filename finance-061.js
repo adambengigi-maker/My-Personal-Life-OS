@@ -239,9 +239,10 @@ function billDueOn(date) {
   return fin().bills.filter(x => !x.done && x.date && x.date === date);
 }
 
+function debtDueOn(date) { return fin().debts.filter(x=>!x.done && x.date===date && cents(x.paid)<cents(x.amount)); }
 function billAgenda(date) {
   return billDueOn(date).map(x=>`<div class="line"><span><b>${esc(x.text)}</b><small>התחייבות · ${ils(num(x.amount))}</small></span>
-    <button onclick="financeTab='bills';go('money');financeAction('bills',${fin().bills.indexOf(x)})">תשלום</button></div>`).join('');
+    <button onclick="financeTab='bills';go('money');financeAction('bills',${fin().bills.indexOf(x)})">תשלום</button></div>`).join('') + debtDueOn(date).map(x=>`<div class="line"><span><b>${esc(x.text)}</b><small>הלוואה · ${ils(num(x.monthlyPayment || x.monthly))}</small></span><button onclick="financeTab='debts';go('money');financeAction('debts',${fin().debts.indexOf(x)})">החזר</button></div>`).join('');
 }
 
 const actionNames = {bills:'רישום תשלום', debts:'רישום החזר', savings:'רישום הפקדה', purchases:'אישור ורישום רכישה'};
@@ -255,7 +256,7 @@ function financeAction(key,index) {
     <h2>${actionNames[key]}</h2><p>${esc(row.text)}</p>
     ${key === 'debts' ? moneyField('סך התשלום','amount',row.monthlyPayment || remaining) +
       moneyField('מתוכו על חשבון הקרן','principal',Math.min(remaining,num(row.monthlyPayment)||remaining),'0') : ''}
-    ${key === 'savings' ? moneyField('סכום לייעוד בחיסכון','amount',Math.min(remaining,num(row.monthlyDeposit)||remaining)) +
+    ${key === 'savings' ? moneyField('סכום לייעוד בחיסכון','amount',Math.min(remaining,num(row.monthlyDeposit)||remaining,savingsAvailable()/100)) +
       '<p>הסכום יישמר במעקב החיסכון ויופחת מהכסף הפנוי.</p>' : accountSelect('חשבון או כרטיס','account',row.account)}
     ${key === 'purchases' ? financeField('קטגוריית הוצאה','category',row.category) : ''}
     ${financeButtons()}
@@ -263,6 +264,10 @@ function financeAction(key,index) {
   dialog.showModal();
 }
 
+function savingsAvailable() {
+  const f=fin();
+  return Math.max(0,financeAccounts().reduce((sum,a)=>sum+cents(accountBalance(a)),0)-f.bills.filter(x=>!x.done&&x.date&&x.date<=day().slice(0,7)+"-31").reduce((sum,x)=>sum+cents(x.amount),0)-f.savings.reduce((sum,x)=>sum+cents(x.paid),0)-f.purchases.filter(x=>!x.done).reduce((sum,x)=>sum+cents(x.amount),0));
+}
 function postFinanceAction(event,key,index) {
   event.preventDefault();
   const row = financeRows(key)[index];
@@ -277,7 +282,7 @@ function postFinanceAction(event,key,index) {
   const principal = cents(data.principal);
   const remaining = cents(row.amount)-cents(row.paid);
   if (amount <= 0 || (key === 'debts' && (principal < 0 || principal > amount || principal > remaining)) ||
-      (key === 'savings' && amount > remaining)) {
+      (key === 'savings' && (amount > remaining || amount > savingsAvailable()))) {
     alert('בדוק את הסכום מול היתרה');
     return;
   }
@@ -325,13 +330,15 @@ function financePeriodRows() {
   return db.money.filter(x=>(x.date||'').startsWith(financePeriod==='year' ? financeMonth.slice(0,4) : financeMonth));
 }
 
+const categoryKey = value => String(value || "אחר").normalize("NFC").trim().replace(/\s+/g," ") || "אחר";
+
 function budgetSummary() {
   return fin().budgets.filter(b=>b.period==='year' ? b.date?.slice(0,4)===financeMonth.slice(0,4) : b.date?.slice(0,7)===financeMonth)
     .map(b=>{
       const period=b.period==='year' ? b.date.slice(0,4) : b.date.slice(0,7);
-      const expenses=db.money.filter(x=>x.category===b.text && x.date?.startsWith(period));
+      const expenses=db.money.filter(x=>categoryKey(x.category)===categoryKey(b.text) && x.date?.startsWith(period));
       const used=txSum(expenses,'expense');
-      const planned=fin().purchases.filter(x=>!x.done && x.category===b.text &&
+      const planned=fin().purchases.filter(x=>!x.done && categoryKey(x.category)===categoryKey(b.text) &&
         (x.date>=day()?x.date:day()).startsWith(period)).reduce((sum,x)=>sum+cents(x.amount),0)/100;
       const ratio=Math.round(100*used/(num(b.amount)||1));
       const alertText=used>num(b.amount)?'חריגה מהתקציב':ratio>=(b.threshold??80)?'ניצול גבוה':
@@ -358,8 +365,8 @@ function financeReport(rows) {
   return ['income','expense'].map(kind=>{
     const values=rows.filter(x=>txKind(x)===kind);
     const total=txSum(values,kind);
-    const categories=[...new Set(values.map(x=>x.category||'אחר'))]
-      .map(label=>[label,txSum(values.filter(x=>(x.category||'אחר')===label),kind)]).sort((a,b)=>b[1]-a[1]);
+    const categories=[...new Set(values.map(x=>categoryKey(x.category)))]
+      .map(label=>[label,txSum(values.filter(x=>categoryKey(x.category)===label),kind)]).sort((a,b)=>b[1]-a[1]);
     return `<section><h2>${moneyKinds[kind]} · ${ils(total)}</h2>
       ${categories.map(([label,value])=>`<label>${esc(label)} · ${ils(value)}
         <progress max="${total||1}" value="${value}"></progress></label>`).join('') || '<p>אין תנועות בתקופה</p>'}</section>`;
@@ -407,6 +414,7 @@ function finScreen() {
     <section>הוצאות<h2>${ils(txSum(rows,'expense'))}</h2></section></div><section><h2>ניצול תקציב</h2>${budgetSummary()}</section>`;
   else if (financeTab==='reports') content=financeReport(rows)+`<section><h2>ייבוא CSV</h2>
     <p>עמודות date,text,amount,kind,category. תאריך YYYY-MM-DD, סוג income או expense.</p>
+    <label>חשבון לייבוא<select id="importAccount">${opts([['','בחר חשבון'],...financeAccounts().map(a=>[a.id,a.text])],'')}</select></label>
     <input aria-label="ייבוא CSV" type="file" accept=".csv,text/csv" onchange="importMoney(event)"></section>`;
   else if (financeTab==='transactions') content=`<section>${rows.slice().sort((a,b)=>b.date?.localeCompare(a.date)).map(x=>{
     const i=db.money.indexOf(x);
@@ -430,7 +438,7 @@ function finScreen() {
 function financeTaskList(view) {
   const today=day();
   const end=plusDays(today,6);
-  const due=fin().bills.filter(x=>!x.done && x.date && (
+  const due=[...fin().bills,...fin().debts.filter(x=>cents(x.paid)<cents(x.amount))].filter(x=>!x.done && x.date && (
     view==='all' || view==='today'&&x.date<=today ||
     view==='week'&&x.date>=today&&x.date<=end || view==='future'&&x.date>today));
   return due.length ? `<section><h2>התחייבויות לתשלום</h2>
@@ -472,25 +480,27 @@ async function importMoney(event) {
   const input=event.target;
   if (!input.files[0]) return;
   try {
+    const account=document.getElementById("importAccount")?.value;
+    if (!financeAccounts().some(a=>a.id===account)) throw new Error("בחר חשבון לייבוא");
     const rows=parseMoneyCSV(await input.files[0].text());
     const columns=rows.shift()?.map(value=>value.trim().toLowerCase()) || [];
     if (!['date','text','amount','kind'].every(key=>columns.includes(key))) {
       throw new Error('חסרות עמודות חובה בקובץ CSV');
     }
-    const signature=x=>JSON.stringify([x.date,x.text.trim(),cents(x.amount),txKind(x)]);
+    const signature=x=>JSON.stringify([x.date,String(x.text||"").trim(),cents(x.amount),txKind(x),x.account||""]);
     const seen=new Set(db.money.map(signature));
     const incoming=[];
     let ignored=0;
     for (const values of rows) {
       const get=key=>(values[columns.indexOf(key)]||'').trim();
-      const x={date:get('date'),text:get('text'),amount:get('amount'),kind:get('kind').toLowerCase(),category:get('category')};
+      const x={date:get('date'),text:get('text'),amount:get('amount'),kind:get('kind').toLowerCase(),category:get('category'),account};
       if (values.length!==columns.length || !x.text || !validDate(x.date) ||
           cents(x.amount)<=0 || !['income','expense'].includes(x.kind) || seen.has(signature(x))) {
         ignored++;
         continue;
       }
       seen.add(signature(x));
-      incoming.push({...x,id:uid()});
+      incoming.push({...x,amount:cents(x.amount)/100,account,id:uid()});
     }
     if (!incoming.length) {
       alert('לא נמצאו תנועות חדשות. בדוק את מבנה הקובץ או אם הוא כבר יובא.');

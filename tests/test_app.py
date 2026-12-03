@@ -38,7 +38,7 @@ class QA(unittest.TestCase):
  def test_calendar_bill(self): self.assertIn('שכר דירה',self.ev('agenda("2026-12-10")'))
  def test_loan_calendar_regression(self): self.assertIn('הלוואה',self.ev('agenda("2026-12-20")'))
  def test_csv(self):
-  self.tab('reports'); self.p.locator('input[type=file]').set_input_files(ROOT/'fixtures/lifeos-csv-test-061.csv'); self.p.wait_for_function('db.money.length===8'); self.p.locator('input[type=file]').set_input_files(ROOT/'fixtures/lifeos-csv-test-061.csv'); self.p.wait_for_function("document.querySelector('input[type=file]').value === ''"); self.assertEqual(self.ev('db.money.length'),8)
+  self.tab('reports'); self.p.locator('#importAccount').select_option('bank'); self.p.locator('input[type=file]').set_input_files(ROOT/'fixtures/lifeos-csv-test-061.csv'); self.p.wait_for_function('db.money.length===8'); self.p.locator('#importAccount').select_option('bank'); self.p.locator('input[type=file]').set_input_files(ROOT/'fixtures/lifeos-csv-test-061.csv'); self.p.wait_for_function("document.querySelector('input[type=file]').value === ''"); self.assertEqual(self.ev('db.money.length'),8)
  def test_csv_account_regression(self):
   self.tab('reports'); self.assertGreater(self.p.locator('#importAccount').count(),0)
  def test_tasks(self): self.assertIn('שכר דירה',self.ev('financeTaskList("all")'))
