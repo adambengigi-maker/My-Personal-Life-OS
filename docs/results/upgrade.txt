@@ -1,0 +1,3 @@
+0.6.1: production UI update, same-origin migration, finance and legacy removal PASS
+0.6.2: production UI update, same-origin migration, finance and legacy removal PASS
+0.6.2.2: newer service worker activation and same-origin encrypted data retention PASS

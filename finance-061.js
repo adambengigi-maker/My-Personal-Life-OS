@@ -322,7 +322,6 @@ function postFinanceAction(event,key,index) {
     return;
   }
   db = next;
-  storage = true;
   render();
 }
 
@@ -478,11 +477,13 @@ function parseMoneyCSV(content) {
 
 async function importMoney(event) {
   const input=event.target;
+  const current=vaultEpoch;
   if (!input.files[0]) return;
   try {
     const account=document.getElementById("importAccount")?.value;
     if (!financeAccounts().some(a=>a.id===account)) throw new Error("בחר חשבון לייבוא");
     const rows=parseMoneyCSV(await input.files[0].text());
+    if (!activeVault(current) || restoreBusy) return;
     const columns=rows.shift()?.map(value=>value.trim().toLowerCase()) || [];
     if (!['date','text','amount','kind'].every(key=>columns.includes(key))) {
       throw new Error('חסרות עמודות חובה בקובץ CSV');

@@ -5,6 +5,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to GitHub Pages after QA
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
@@ -15,7 +21,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/logic.cjs
+      - run: |
+          set -o pipefail
+          node --test --test-reporter=tap tests/*.cjs | tee logic-results.tap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logic-results
+          path: logic-results.tap
   browser:
     runs-on: ubuntu-24.04
     strategy:
@@ -41,18 +54,22 @@ jobs:
           path: browser-results.txt
   package:
     needs: [logic, browser]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: python scripts/check_release.py
-      - run: mkdir -p dist && cp index.html finance-061.js manifest.json version.json lifeos-icon-061-*.png life-icon.png dist/
+      - run: python scripts/check_release.py --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifeos-tested-site
+          path: dist
+          if-no-files-found: error
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
         with:
           path: dist
   deploy:
     needs: package
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
     runs-on: ubuntu-24.04
     permissions:
       pages: write
@@ -64,6 +81,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Require GitHub Actions as the Pages source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" = workflow
       - name: Deploy tested artifact
         id: deployment
         uses: actions/deploy-pages@v4

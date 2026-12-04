@@ -1,0 +1,28 @@
+test_backup_legacy_and_encrypted_wrong_password (test_app.QA.test_backup_legacy_and_encrypted_wrong_password) ... ok
+test_bill_payment (test_app.QA.test_bill_payment) ... ok
+test_boot (test_app.QA.test_boot) ... ok
+test_calendar_bill (test_app.QA.test_calendar_bill) ... ok
+test_category_regression (test_app.QA.test_category_regression) ... ok
+test_configurable_idle_lock (test_app.QA.test_configurable_idle_lock) ... ok
+test_corrupt_vault_fails_closed (test_app.QA.test_corrupt_vault_fails_closed) ... ok
+test_csv (test_app.QA.test_csv) ... ok
+test_csv_account_regression (test_app.QA.test_csv_account_regression) ... ok
+test_dedicated_finance_forms (test_app.QA.test_dedicated_finance_forms) ... ok
+test_loan_calendar_regression (test_app.QA.test_loan_calendar_regression) ... ok
+test_manual_lock_wrong_password_and_reload (test_app.QA.test_manual_lock_wrong_password_and_reload) ... ok
+test_migration_removes_plaintext_and_preserves_fixture (test_app.QA.test_migration_removes_plaintext_and_preserves_fixture) ... ok
+test_offline_reload_and_write (test_app.QA.test_offline_reload_and_write) ... ok
+test_other_tab_locks_after_commit (test_app.QA.test_other_tab_locks_after_commit) ... ok
+test_overview (test_app.QA.test_overview) ... ok
+test_persistence (test_app.QA.test_persistence) ... ok
+test_queued_writes_finish_before_manual_lock (test_app.QA.test_queued_writes_finish_before_manual_lock) ... ok
+test_quota_failure_rolls_back_ui_and_keeps_ciphertext (test_app.QA.test_quota_failure_rolls_back_ui_and_keeps_ciphertext) ... ok
+test_stale_tabs_cannot_commit_concurrently (test_app.QA.test_stale_tabs_cannot_commit_concurrently) ... ok
+test_tasks (test_app.QA.test_tasks) ... ok
+test_transaction_form (test_app.QA.test_transaction_form) ... ok
+test_wait (test_app.QA.test_wait) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 27.269s
+
+OK

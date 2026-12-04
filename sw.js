@@ -1,0 +1,44 @@
+/* Cache only the public application shell, scoped to this installation path. */
+const VERSION = '0.6.2.2';
+const prefix = 'lifeos-shell:' + self.registration.scope + ':';
+const cacheName = prefix + VERSION;
+const paths = [
+  'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js',
+  'manifest.json', 'life-icon.png', 'lifeos-icon-061-180.png',
+  'lifeos-icon-061-192.png', 'lifeos-icon-061-512.png'
+];
+const urls = new Set(paths.map(path => new URL(path, self.registration.scope).href));
+const index = new URL('index.html', self.registration.scope).href;
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(cacheName).then(cache =>
+    cache.addAll([...urls].map(url => new Request(url, {cache: 'reload'})))
+  ));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    for (const name of await caches.keys()) {
+      if (name.startsWith(prefix) && name !== cacheName) await caches.delete(name);
+    }
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data === 'activate-lifeos-update') event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  const address = url.origin + url.pathname;
+  const navigation = event.request.mode === 'navigate' &&
+    (address === index || address === self.registration.scope);
+  if (!navigation && !urls.has(address)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(cacheName);
+    const cached = await cache.match(navigation ? index : address);
+    return cached || fetch(event.request);
+  })());
+});
