@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from playwright.sync_api import sync_playwright
 
@@ -18,8 +19,17 @@ parser.add_argument('--rc1',type=Path,required=True,help='Original LifeOS-062-Ve
 args=parser.parse_args()
 PASSWORD='upgrade-fixture-pw-123'
 FIX=json.loads((ROOT/'fixtures/baseline.json').read_text())
+FIX['tasks']=[{'text':'משימת בדיקה לפני שדרוג'}]
+current=json.loads((ROOT/'version.json').read_text())['version']
+next_parts=current.split('.')
+next_parts[-1]=str(int(next_parts[-1])+1)
+next_version='.'.join(next_parts)
 
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
     def log_message(self, *args): pass
 
 with TemporaryDirectory() as name, sync_playwright() as p:
@@ -46,36 +56,38 @@ with TemporaryDirectory() as name, sync_playwright() as p:
             page.evaluate("(data)=>{db={...db,...data};normalize();save();}",FIX)
             old=page.evaluate("JSON.parse(localStorage.getItem('lifeos01'))")
             assert len(old['money'])==5 and len(old['finance']['bills'])==2
-            subprocess.run(['python3',str(ROOT/'scripts/check_release.py'),'--output',str(workspace/'dist')],check=True,capture_output=True)
+            subprocess.run([sys.executable,str(ROOT/'scripts/check_release.py'),'--output',str(workspace/'dist')],check=True,capture_output=True)
             for source in (workspace/'dist').iterdir():
                 shutil.copy2(source,site/source.name)
             shutil.rmtree(workspace/'dist')
             page.evaluate("go('settings');checkUpdate()")
-            assert page.locator('#update-install').is_visible()
+            page.locator('#update-install').wait_for(state='visible')
             page.on('dialog',lambda d:d.accept())
             page.locator('#update-install').click()
             page.locator('#vault-password').fill(PASSWORD)
             page.locator('#vault-confirm').fill(PASSWORD)
             page.locator('#vault-form button').click()
             page.wait_for_function('vaultActive')
-            assert page.evaluate('VERSION')=='0.6.2.2'
+            assert page.evaluate('VERSION')==current
+            assert page.evaluate('db.tasks')==old['tasks']
             assert page.evaluate('db.money')==old['money']
             assert all(page.evaluate('db.finance')[k]==v for k,v in old['finance'].items())
             assert page.evaluate("localStorage.getItem('lifeos01')") is None
-            print(f'{version}: production UI update, same-origin migration, finance and legacy removal PASS',flush=True)
+            print(f'{version}: production UI update, same-origin migration, tasks, finance and legacy removal PASS',flush=True)
             if version=='0.6.2':
                 for name in ['index.html','sw.js','version.json']:
                     target=site/name
-                    target.write_text(target.read_text().replace('0.6.2.2','0.6.2.3'))
+                    target.write_text(target.read_text().replace(current,next_version))
                 page.wait_for_function('navigator.serviceWorker.controller !== null')
                 page.evaluate("go('settings');checkUpdate()")
                 page.locator('#update-install').click()
                 page.locator('#vault-password').fill(PASSWORD)
                 page.locator('#vault-form button').click()
                 page.wait_for_function('vaultActive')
-                assert page.evaluate('VERSION')=='0.6.2.3'
+                assert page.evaluate('VERSION')==next_version
+                assert page.evaluate('db.tasks')==old['tasks']
                 assert page.evaluate('db.money')==old['money']
-                print('0.6.2.2: newer service worker activation and same-origin encrypted data retention PASS',flush=True)
+                print(f'{current}: newer service worker activation and same-origin encrypted data retention PASS',flush=True)
         finally:
             with_context.close()
             server.shutdown()
