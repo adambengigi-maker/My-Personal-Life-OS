@@ -8,8 +8,10 @@ const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
 const cents = value => Math.round(num(value) * 100);
 const ils = value => moneyFormat.format(value);
 const txKind = row => row.kind || 'expense';
+const loanPrincipalCents = row => row.source?.type === 'debts' && row.principal != null
+  ? Math.min(cents(row.amount), Math.max(0, cents(row.principal))) : 0;
 const txSum = (rows, kind) => rows.filter(row => txKind(row) === kind)
-  .reduce((sum, row) => sum + cents(row.amount), 0) / 100;
+  .reduce((sum, row) => sum + cents(row.amount) - (kind === 'expense' ? loanPrincipalCents(row) : 0), 0) / 100;
 let financeTab = 'overview', financeMonth, financePeriod = 'month';
 
 function fin() {
@@ -300,7 +302,7 @@ function postFinanceAction(event,key,index) {
     next.money.push({
       id:entryId,text:row.text,date:day(),amount:amount/100,kind:'expense',
       account:data.account,category:data.category || row.category || finTypes[key],
-      project:row.project || '',source:{type:key,id:row.id,due:row.date || ''},
+      project:row.project || '',...(key==='debts' ? {principal:principal/100} : {}),source:{type:key,id:row.id,due:row.date || ''},
     });
     if (key === 'debts') {
       nextRow.paid = (cents(row.paid)+principal)/100;
@@ -361,15 +363,24 @@ function projectFinance(project) {
 }
 
 function financeReport(rows) {
+  const loans=rows.filter(row=>row.source?.type==='debts' && txKind(row)==='expense');
+  const split=loans.filter(row=>row.principal!=null);
+  const principal=split.reduce((sum,row)=>sum+loanPrincipalCents(row),0)/100;
+  const interest=txSum(split,'expense');
+  const unallocated=txSum(loans.filter(row=>row.principal==null),'expense');
+  const loanSummary=loans.length ? `<section><h2>החזרי הלוואות</h2>
+    <p>החזר קרן · ${ils(principal)}</p><p>ריבית · ${ils(interest)}</p>
+    ${unallocated ? `<p>החזרים ישנים ללא פיצול · ${ils(unallocated)}. סכום זה עדיין נכלל בהוצאות.</p>` : ''}
+    </section>` : '';
   return ['income','expense'].map(kind=>{
     const values=rows.filter(x=>txKind(x)===kind);
     const total=txSum(values,kind);
     const categories=[...new Set(values.map(x=>categoryKey(x.category)))]
-      .map(label=>[label,txSum(values.filter(x=>categoryKey(x.category)===label),kind)]).sort((a,b)=>b[1]-a[1]);
+      .map(label=>[label,txSum(values.filter(x=>categoryKey(x.category)===label),kind)]).filter(([,value])=>value!==0).sort((a,b)=>b[1]-a[1]);
     return `<section><h2>${moneyKinds[kind]} · ${ils(total)}</h2>
       ${categories.map(([label,value])=>`<label>${esc(label)} · ${ils(value)}
         <progress max="${total||1}" value="${value}"></progress></label>`).join('') || '<p>אין תנועות בתקופה</p>'}</section>`;
-  }).join('');
+  }).join('')+loanSummary;
 }
 
 function finSection(key, available) {
