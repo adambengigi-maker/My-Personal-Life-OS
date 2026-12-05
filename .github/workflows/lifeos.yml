@@ -39,6 +39,8 @@ jobs:
       BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.browser == 'chromium' && '0' || '1' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -52,6 +54,21 @@ jobs:
         with:
           name: browser-${{ matrix.browser }}
           path: browser-results.txt
+      - name: Verify upgrades from published 0.6.1 and RC1
+        if: ${{ !cancelled() && matrix.browser == 'chromium' }}
+        run: |
+          set -euo pipefail
+          legacy_dir=$(mktemp -d)
+          mkdir "$legacy_dir/v061"
+          git archive f4cfce77098dcb0efcdcc07c7dfbc190d144f83a index.html finance-061.js version.json |
+            tar -x -C "$legacy_dir/v061"
+          git archive --format=zip --output="$legacy_dir/rc1.zip" 8e0ef205b0f9e4b7f4b20a2bf3598eaf67d792d9 index.html finance-061.js version.json
+          python scripts/verify_upgrade.py --v061 "$legacy_dir/v061" --rc1 "$legacy_dir/rc1.zip" 2>&1 | tee upgrade-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.browser == 'chromium'
+        with:
+          name: chromium-upgrade-results
+          path: upgrade-results.txt
   package:
     needs: [logic, browser]
     runs-on: ubuntu-24.04
