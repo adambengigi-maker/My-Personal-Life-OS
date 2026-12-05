@@ -1,0 +1,90 @@
+name: Life OS QA and Pages
+on:
+  push:
+    branches: [main, qa-setup]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to GitHub Pages after QA
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -o pipefail
+          node --test --test-reporter=tap tests/*.cjs | tee logic-results.tap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logic-results
+          path: logic-results.tap
+  browser:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m playwright install --with-deps $BROWSER
+      - run: |
+          set -o pipefail
+          python -m unittest discover -s tests -v 2>&1 | tee browser-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-${{ matrix.browser }}
+          path: browser-results.txt
+  package:
+    needs: [logic, browser]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python scripts/check_release.py --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifeos-tested-site
+          path: dist
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+        with:
+          path: dist
+  deploy:
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: lifeos-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require GitHub Actions as the Pages source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" = workflow
+      - name: Deploy tested artifact
+        id: deployment
+        uses: actions/deploy-pages@v4

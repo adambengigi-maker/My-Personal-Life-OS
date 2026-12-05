@@ -1,0 +1,298 @@
+TAP version 13
+# Subtest: balance
+ok 1 - balance
+  ---
+  duration_ms: 28.64361
+  type: 'test'
+  ...
+# Subtest: income
+ok 2 - income
+  ---
+  duration_ms: 2.532319
+  type: 'test'
+  ...
+# Subtest: expense
+ok 3 - expense
+  ---
+  duration_ms: 4.839004
+  type: 'test'
+  ...
+# Subtest: transfer
+ok 4 - transfer
+  ---
+  duration_ms: 2.754282
+  type: 'test'
+  ...
+# Subtest: bill calendar
+ok 5 - bill calendar
+  ---
+  duration_ms: 3.767788
+  type: 'test'
+  ...
+# Subtest: bill payment
+ok 6 - bill payment
+  ---
+  duration_ms: 2.063633
+  type: 'test'
+  ...
+# Subtest: bill closed
+ok 7 - bill closed
+  ---
+  duration_ms: 5.462385
+  type: 'test'
+  ...
+# Subtest: bill once
+ok 8 - bill once
+  ---
+  duration_ms: 1.826085
+  type: 'test'
+  ...
+# Subtest: bill removed
+ok 9 - bill removed
+  ---
+  duration_ms: 3.97608
+  type: 'test'
+  ...
+# Subtest: bill missing account
+ok 10 - bill missing account
+  ---
+  duration_ms: 2.359748
+  type: 'test'
+  ...
+# Subtest: purchase
+ok 11 - purchase
+  ---
+  duration_ms: 4.710163
+  type: 'test'
+  ...
+# Subtest: purchase once
+ok 12 - purchase once
+  ---
+  duration_ms: 2.286613
+  type: 'test'
+  ...
+# Subtest: waiting
+ok 13 - waiting
+  ---
+  duration_ms: 2.611157
+  type: 'test'
+  ...
+# Subtest: savings
+ok 14 - savings
+  ---
+  duration_ms: 2.73939
+  type: 'test'
+  ...
+# Subtest: savings cash
+ok 15 - savings cash
+  ---
+  duration_ms: 3.145713
+  type: 'test'
+  ...
+# Subtest: loan principal
+ok 16 - loan principal
+  ---
+  duration_ms: 3.000692
+  type: 'test'
+  ...
+# Subtest: loan next
+ok 17 - loan next
+  ---
+  duration_ms: 1.99004
+  type: 'test'
+  ...
+# Subtest: loan cash
+ok 18 - loan cash
+  ---
+  duration_ms: 2.062872
+  type: 'test'
+  ...
+# Subtest: valid date
+ok 19 - valid date
+  ---
+  duration_ms: 2.083654
+  type: 'test'
+  ...
+# Subtest: invalid date
+ok 20 - invalid date
+  ---
+  duration_ms: 1.411714
+  type: 'test'
+  ...
+# Subtest: UTC
+ok 21 - UTC
+  ---
+  duration_ms: 2.135682
+  type: 'test'
+  ...
+# Subtest: category regression
+ok 22 - category regression
+  ---
+  duration_ms: 2.713701
+  type: 'test'
+  ...
+# Subtest: loan calendar regression
+ok 23 - loan calendar regression
+  ---
+  duration_ms: 2.048934
+  type: 'test'
+  ...
+# Subtest: CSV account selector regression
+ok 24 - CSV account selector regression
+  ---
+  duration_ms: 4.541093
+  type: 'test'
+  ...
+# Subtest: savings over available regression
+ok 25 - savings over available regression
+  ---
+  duration_ms: 2.969669
+  type: 'test'
+  ...
+# Subtest: unassigned cash
+ok 26 - unassigned cash
+  ---
+  duration_ms: 3.820733
+  type: 'test'
+  ...
+# Subtest: loan task
+ok 27 - loan task
+  ---
+  duration_ms: 3.501308
+  type: 'test'
+  ...
+# Subtest: loan moves calendar
+ok 28 - loan moves calendar
+  ---
+  duration_ms: 5.027827
+  type: 'test'
+  ...
+# Subtest: savings exact limit
+ok 29 - savings exact limit
+  ---
+  duration_ms: 4.170563
+  type: 'test'
+  ...
+# Subtest: savings above limit
+ok 30 - savings above limit
+  ---
+  duration_ms: 4.365903
+  type: 'test'
+  ...
+# Subtest: report normalized
+ok 31 - report normalized
+  ---
+  duration_ms: 2.66952
+  type: 'test'
+  ...
+# Subtest: migration preserves fixture and removes plaintext
+ok 32 - migration preserves fixture and removes plaintext
+  ---
+  duration_ms: 303.440849
+  type: 'test'
+  ...
+# Subtest: failed write preserves legacy
+ok 33 - failed write preserves legacy
+  ---
+  duration_ms: 182.420775
+  type: 'test'
+  ...
+# Subtest: locked writes rejected; save survives reload
+ok 34 - locked writes rejected; save survives reload
+  ---
+  duration_ms: 286.263912
+  type: 'test'
+  ...
+# Subtest: stale writer rejected
+ok 35 - stale writer rejected
+  ---
+  duration_ms: 271.478291
+  type: 'test'
+  ...
+# Subtest: wrong password leaves encrypted data intact
+ok 36 - wrong password leaves encrypted data intact
+  ---
+  duration_ms: 319.668237
+  type: 'test'
+  ...
+# Subtest: invalid legacy not overwritten
+ok 37 - invalid legacy not overwritten
+  ---
+  duration_ms: 0.587733
+  type: 'test'
+  ...
+# Subtest: simultaneous writes from two sessions allow only one current snapshot
+ok 38 - simultaneous writes from two sessions allow only one current snapshot
+  ---
+  duration_ms: 377.074864
+  type: 'test'
+  ...
+# Subtest: interrupted migration cleans up only the matching legacy copy
+ok 39 - interrupted migration cleans up only the matching legacy copy
+  ---
+  duration_ms: 270.824588
+  type: 'test'
+  ...
+# Subtest: divergent plaintext and encrypted copies are both retained
+ok 40 - divergent plaintext and encrypted copies are both retained
+  ---
+  duration_ms: 260.895065
+  type: 'test'
+  ...
+# Subtest: serialized snapshots survive lock and use distinct IVs
+ok 41 - serialized snapshots survive lock and use distinct IVs
+  ---
+  duration_ms: 284.798167
+  type: 'test'
+  ...
+# Subtest: fixture round trip
+ok 42 - fixture round trip
+  ---
+  duration_ms: 309.903838
+  type: 'test'
+  ...
+# Subtest: wrong password rejected
+ok 43 - wrong password rejected
+  ---
+  duration_ms: 284.800628
+  type: 'test'
+  ...
+# Subtest: tampering rejected
+ok 44 - tampering rejected
+  ---
+  duration_ms: 260.667843
+  type: 'test'
+  ...
+# Subtest: fresh salt and IV
+ok 45 - fresh salt and IV
+  ---
+  duration_ms: 295.773211
+  type: 'test'
+  ...
+# Subtest: short password rejected
+ok 46 - short password rejected
+  ---
+  duration_ms: 1.397208
+  type: 'test'
+  ...
+# Subtest: unsupported version rejected
+ok 47 - unsupported version rejected
+  ---
+  duration_ms: 0.303514
+  type: 'test'
+  ...
+# Subtest: large Hebrew data round trip
+ok 48 - large Hebrew data round trip
+  ---
+  duration_ms: 384.574025
+  type: 'test'
+  ...
+1..48
+# tests 48
+# suites 0
+# pass 48
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2694.45666

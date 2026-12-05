@@ -1,0 +1,233 @@
+import json, os, threading, unittest, datetime
+from pathlib import Path
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from functools import partial
+from playwright.sync_api import sync_playwright
+PASSWORD='local-qa-password-123'
+ROOT=Path(__file__).resolve().parents[1]
+FIX=json.loads((ROOT/'fixtures/baseline.json').read_text())
+class QuietHandler(SimpleHTTPRequestHandler):
+ def log_message(self, *args): pass
+ def do_GET(self):
+  if getattr(self.server,'offline',False):
+   self.close_connection=True
+   return
+  try: super().do_GET()
+  except (BrokenPipeError,ConnectionResetError): pass
+
+class QA(unittest.TestCase):
+ @classmethod
+ def setUpClass(cls):
+  cls.server=ThreadingHTTPServer(('127.0.0.1',0),partial(QuietHandler,directory=str(ROOT)))
+  threading.Thread(target=cls.server.serve_forever,daemon=True).start()
+  cls.pw=sync_playwright().start(); engine=os.getenv('BROWSER','chromium'); cls.browser=getattr(cls.pw,engine).launch(**({'executable_path':os.environ['CHROMIUM_PATH']} if os.getenv('CHROMIUM_PATH') and engine=='chromium' else {}))
+ @classmethod
+ def tearDownClass(cls):
+  cls.browser.close(); cls.pw.stop(); cls.server.shutdown(); cls.server.server_close()
+ def setUp(self):
+  self.ctx=self.browser.new_context(viewport={'width':402,'height':874},is_mobile=True,has_touch=True,timezone_id='Asia/Jerusalem'); self.p=self.ctx.new_page(); self.errors=[]; self.p.on('pageerror',lambda e:self.errors.append(str(e)))
+  self.p.set_default_timeout(10000)
+  self.ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:') else r.abort())
+  base=f'http://127.0.0.1:{self.server.server_port}'
+  self.p.add_init_script(f'''if (location.origin === {json.dumps(base)}
+    && !localStorage.getItem('lifeos-vault-1') && !localStorage.getItem('lifeos01')) {{
+    localStorage.setItem('lifeos01',{json.dumps(json.dumps(FIX))});
+  }}''')
+  self.p.clock.install(time=datetime.datetime.fromisoformat('2026-12-03T15:00:00+02:00'))
+  self.p.goto(base+'/',timeout=10000)
+  self.p.on('dialog',lambda dialog:dialog.accept())
+  self.unlock(self.p, setup=True)
+ def unlock(self, page, setup=False, password=PASSWORD):
+  page.locator('#vault-password').fill(password)
+  if setup: page.locator('#vault-confirm').fill(password)
+  page.locator('#vault-form button').click()
+  page.wait_for_function('vaultActive')
+ def flush(self):
+  self.p.wait_for_function('pendingWrites === 0')
+ def tearDown(self):
+  try: self.assertEqual(self.errors,[])
+  finally: self.ctx.close()
+ def ev(self,s): return self.p.evaluate(s)
+ def tab(self,key):
+  self.ev("go('money')"); self.p.locator(f'button[data-finance-tab="{key}"]').click()
+ def test_boot(self): self.assertEqual(self.ev('VERSION'),json.loads((ROOT/'version.json').read_text())['version'])
+ def test_overview(self):
+  self.tab('overview'); self.assertIn('7,900',self.p.locator('.finance-body').inner_text())
+ def test_transaction_form(self):
+  self.tab('transactions'); self.p.get_by_role('button',name='＋ תנועה').click(); self.assertTrue(self.p.locator('#finTx').is_visible())
+ def test_category_regression(self):
+  self.tab('overview'); self.assertIn('70%',self.p.locator('.finance-body').inner_text())
+ def test_bill_payment(self):
+  self.tab('bills'); self.ev("financeAction('bills',1)"); self.p.locator('#finItem select[name=account]').select_option('bank'); self.p.locator('#finItem button.primary').click(); self.assertTrue(self.ev('fin().bills[1].done')); self.flush(); self.p.reload(); self.unlock(self.p); self.assertTrue(self.ev('fin().bills[1].done'))
+ def test_wait(self):
+  self.tab('purchases'); self.ev("financeAction('purchases',1)"); self.assertFalse(self.p.locator('#finItem').is_visible())
+ def test_calendar_bill(self): self.assertIn('שכר דירה',self.ev('agenda("2026-12-10")'))
+ def test_loan_calendar_regression(self): self.assertIn('הלוואה',self.ev('agenda("2026-12-20")'))
+ def test_csv(self):
+  self.tab('reports'); self.p.locator('#importAccount').select_option('bank'); self.p.locator('input[type=file]').set_input_files(ROOT/'fixtures/lifeos-csv-test-061.csv'); self.p.wait_for_function('db.money.length===8'); self.p.locator('#importAccount').select_option('bank'); self.p.locator('input[type=file]').set_input_files(ROOT/'fixtures/lifeos-csv-test-061.csv'); self.p.wait_for_function("document.querySelector('input[type=file]').value === ''"); self.assertEqual(self.ev('db.money.length'),8)
+ def test_csv_account_regression(self):
+  self.tab('reports'); self.assertGreater(self.p.locator('#importAccount').count(),0)
+ def test_tasks(self): self.assertIn('שכר דירה',self.ev('financeTaskList("all")'))
+ def test_persistence(self):
+  self.ev("db.money.push({id:'test',text:'תנועת בדיקה',kind:'income',amount:100,account:'bank',date:day()});save()"); self.flush(); self.p.reload(); self.unlock(self.p); self.assertEqual(self.ev('db.money.length'),6)
+
+ def test_migration_removes_plaintext_and_preserves_fixture(self):
+  self.assertIsNone(self.ev("localStorage.getItem('lifeos01')"))
+  envelope=self.ev("JSON.parse(localStorage.getItem('lifeos-vault-1'))")
+  self.assertEqual(envelope['iterations'],600000)
+  self.assertNotIn('שכר דירה',json.dumps(envelope,ensure_ascii=False))
+  for section, expected in [('money',FIX['money']), *FIX['finance'].items()]:
+   actual=self.ev('db.money' if section=='money' else f'db.finance.{section}')
+   self.assertEqual(len(actual),len(expected))
+   for row, original in zip(actual,expected):
+    self.assertEqual({key:row[key] for key in original},original)
+
+ def test_manual_lock_wrong_password_and_reload(self):
+  self.p.locator('#nav button').last.click()
+  self.p.locator('#vault-password').wait_for()
+  self.assertEqual(self.ev('db'),{})
+  self.assertEqual(self.p.locator('#nav button').count(),0)
+  self.p.locator('#vault-password').fill('bad-password-123')
+  self.p.locator('#vault-form button').click()
+  self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('נכשלה')")
+  self.assertEqual(self.ev('db'),{})
+  self.unlock(self.p)
+  self.assertEqual(self.ev('db.money.map(x=>x.text)'),[x['text'] for x in FIX['money']])
+
+ def test_configurable_idle_lock(self):
+  self.ev("go('settings')")
+  self.assertEqual(self.p.locator('#vault-idle').input_value(),'5')
+  self.p.locator('#vault-idle').select_option('1')
+  self.flush()
+  self.p.clock.fast_forward(61000)
+  self.p.locator('#vault-password').wait_for()
+  self.unlock(self.p)
+  self.ev("go('settings')")
+  self.assertEqual(self.p.locator('#vault-idle').input_value(),'1')
+
+ def test_queued_writes_finish_before_manual_lock(self):
+  self.ev("""() => {
+    db.notes.push({text:'first queue marker'}); save();
+    db.notes.push({text:'second queue marker'}); save();
+    return lockVault();
+  }""")
+  self.unlock(self.p)
+  self.assertEqual([n['text'] for n in self.ev('db.notes')][-2:],['first queue marker','second queue marker'])
+
+ def test_quota_failure_rolls_back_ui_and_keeps_ciphertext(self):
+  before=self.ev("vaultStore.exportEncrypted()")
+  self.ev("""() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key,value) {
+      if (key === 'lifeos-vault-1') throw new DOMException('test quota','QuotaExceededError');
+      original.call(this,key,value);
+    };
+    db.notes.push({text:'quota failure marker'}); save();
+  }""")
+  self.flush()
+  self.assertEqual(self.ev("vaultStore.exportEncrypted()"),before)
+  self.assertFalse(self.ev("db.notes.some(x=>x.text==='quota failure marker')"))
+  self.assertIn('נכשלה',self.p.locator('#vault-status').inner_text())
+
+ def test_other_tab_locks_after_commit(self):
+  other=self.ctx.new_page()
+  other.goto(self.p.url)
+  self.unlock(other)
+  self.ev("db.notes.push({text:'second tab marker'});save()")
+  self.flush()
+  other.locator('#vault-password').wait_for()
+  self.assertEqual(other.evaluate('db'),{})
+  self.unlock(other)
+  self.assertEqual(other.evaluate('db.notes.at(-1).text'),'second tab marker')
+
+ def test_stale_tabs_cannot_commit_concurrently(self):
+  value=self.p.evaluate("""async password => {
+    const create = () => LifeVaultStore.create(localStorage, fn => navigator.locks.request('LifeOS:vault:1',fn));
+    const first=create(), second=create();
+    const data=await first.unlock(password);
+    await second.unlock(password);
+    const result=await Promise.allSettled([first.save({...data, marker:1}),second.save({...data,marker:2})]);
+    const saved=await create().unlock(password);
+    return [result.map(x=>x.status),saved.marker];
+  }""", PASSWORD)
+  self.assertEqual(value,[['fulfilled','rejected'],1])
+
+ def test_backup_legacy_and_encrypted_wrong_password(self):
+  self.ev("go('settings')")
+  self.ev("window.shareOrDownload = (text) => {window.qaBackup = text}")
+  self.p.get_by_role('button',name='ייצוא גיבוי מוצפן').click()
+  self.p.wait_for_function('window.qaBackup')
+  raw=self.ev('window.qaBackup')
+  self.assertEqual(json.loads(raw)['format'],'LifeOS-vault')
+  self.ev("db.notes.push({text:'before restore'});save()")
+  self.flush()
+  before=self.ev('vaultStore.exportEncrypted()')
+  self.p.locator('input[type=file]').set_input_files(dict(name='bad.json',mimeType='application/json',buffer=b'{'))
+  self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('שחזור נכשל')")
+  self.assertEqual(self.ev('vaultStore.exportEncrypted()'),before)
+  backup=dict(name='backup.json',mimeType='application/json',buffer=raw.encode())
+  self.p.locator('input[type=file]').set_input_files(backup)
+  self.p.locator('#backup-password').fill('wrong-password-123')
+  self.p.locator('dialog button[value=open]').click()
+  self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('שחזור נכשל')")
+  self.assertEqual(self.ev('vaultStore.exportEncrypted()'),before)
+  self.p.locator('input[type=file]').set_input_files(backup)
+  self.p.locator('#backup-password').fill(PASSWORD)
+  self.p.locator('dialog button[value=open]').click()
+  self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('שוחזר')")
+  self.assertFalse(self.ev("db.notes.some(n=>n.text==='before restore')"))
+  legacy={**FIX,'tasks':[],'notes':[{'text':'legacy restore marker'}]}
+  self.p.locator('input[type=file]').set_input_files(dict(name='legacy.json',mimeType='application/json',buffer=json.dumps(legacy).encode()))
+  self.p.wait_for_function("db.notes[0]?.text === 'legacy restore marker' && pendingWrites === 0")
+  self.p.reload()
+  self.unlock(self.p)
+  self.assertEqual(self.ev('db.notes[0].text'),'legacy restore marker')
+  self.assertIsNone(self.ev("localStorage.getItem('lifeos01')"))
+
+ def test_offline_reload_and_write(self):
+  self.p.wait_for_function('navigator.serviceWorker.controller !== null')
+  self.server.offline=True
+  try:
+   # The HTTP server can no longer deliver any bytes. Force unique
+   # navigation URLs so the ordinary HTTP cache cannot satisfy the test.
+   self.p.goto(self.p.url+'?offline=1')
+   self.unlock(self.p)
+   self.ev("db.notes.push({text:'offline marker'});save()")
+   self.flush()
+   self.p.goto(self.p.url.replace('offline=1','offline=2'))
+   self.unlock(self.p)
+   self.assertEqual(self.ev('db.notes.at(-1).text'),'offline marker')
+  finally:
+   self.server.offline=False
+
+ def test_dedicated_finance_forms(self):
+  fields={
+   'accounts':['bankType','amount'],
+   'cards':['limit','openingDebt','billingDay'],
+   'budgets':['period','month','threshold'],
+   'bills':['frequency','date','account','project'],
+   'debts':['paid','interest','monthlyPayment','installments','account'],
+   'savings':['paid','monthlyDeposit','date','account'],
+   'purchases':['priority','url','date','category','account'],
+  }
+  for section,names in fields.items():
+   with self.subTest(section=section):
+    self.tab(section)
+    self.p.get_by_role('button',name='＋ חדש').click()
+    for name in names:
+     self.assertTrue(self.p.locator(f'#finItem [name="{name}"]').is_visible())
+    self.p.locator('#finItem').evaluate('dialog=>dialog.close()')
+
+ def test_corrupt_vault_fails_closed(self):
+  self.ev('lockVault()')
+  self.ev("""() => {
+    const envelope=JSON.parse(vaultStore.exportEncrypted());
+    envelope.ciphertext='invalid';
+    localStorage.setItem('lifeos-vault-1',JSON.stringify(envelope));
+  }""")
+  raw=self.ev('vaultStore.exportEncrypted()')
+  self.p.locator('#vault-password').fill(PASSWORD)
+  self.p.locator('#vault-form button').click()
+  self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('נכשלה')")
+  self.assertEqual(self.ev('db'),{})
+  self.assertEqual(self.ev('vaultStore.exportEncrypted()'),raw)
