@@ -11,34 +11,68 @@ function syncNormalize() {
 
 const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 
+/* Each step has its own time limit, so a stuck step shows a clear message instead of nothing. */
+const STEP_LIMIT = 15000;
+function step(name, promise, ms = STEP_LIMIT) {
+  return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(Error('לא ענה בזמן')), ms))])
+    .catch(err => { throw Error(`לא הצליח בשלב "${name}": ${err?.message || err}`); });
+}
+
+async function pushRegistration() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (reg?.active) return reg;
+  return navigator.serviceWorker.ready;
+}
+
+async function sendSubscription(sub) {
+  const res = await fetch(HELPER_URL + '/subscribe', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({subscription: sub.toJSON(), eveningTime: db.day.eveningTime, tz: Intl.DateTimeFormat().resolvedOptions().timeZone})});
+  if (!res.ok) throw Error('השירות החזיר ' + res.status);
+}
+
+let pushBusy = false;
 async function enableNotifications(button) {
-  if (!helperReady()) return;
+  if (!helperReady() || pushBusy) return;
+  pushBusy = true;
+  if (button) { button.disabled = true; button.textContent = 'מפעיל…'; }
   try {
-    if (!('Notification' in window) || !navigator.serviceWorker) throw Error('המכשיר לא תומך. פתח את Life OS מהאייקון במסך הבית.');
-    if (await Notification.requestPermission() !== 'granted') throw Error('ההתראות לא אושרו. אפשר לאשר בהגדרות האייפון.');
-    const reg = await navigator.serviceWorker.ready;
-    const {publicKey} = await (await fetch(HELPER_URL + '/vapid')).json();
-    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(publicKey)});
-    await pushRefresh(sub);
+    if (!('Notification' in window) || !navigator.serviceWorker || !('PushManager' in window)) throw Error('המכשיר לא תומך. פתח את Life OS מהאייקון במסך הבית.');
+    const permission = await step('אישור התראות', Notification.requestPermission());
+    if (permission !== 'granted') throw Error('ההתראות לא אושרו. אפשר לאשר בהגדרות האייפון > עדכונים > Life OS.');
+    const reg = await step('חיבור לאפליקציה המותקנת', pushRegistration());
+    const key = await step('קבלת מפתח מהשירות', fetch(HELPER_URL + '/vapid').then(r => { if (!r.ok) throw Error('השירות החזיר ' + r.status); return r.json(); }));
+    const sub = await step('רישום אצל אפל', reg.pushManager.getSubscription().then(s => s || reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(key.publicKey)})), 30000);
+    await step('שמירה בשירות', sendSubscription(sub));
     db.day.push = true; save();
     syncNote = 'ההתראה בערב פעילה.';
   } catch (err) { syncNote = err.message; }
+  pushBusy = false;
   render();
 }
 
 async function pushRefresh(sub) {
   if (!helperReady() || !db.day?.push) return;
   try {
-    sub ||= await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-    if (!sub) return;
-    await fetch(HELPER_URL + '/subscribe', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({subscription: sub.toJSON(), eveningTime: db.day.eveningTime, tz: Intl.DateTimeFormat().resolvedOptions().timeZone})});
+    sub ||= await (await pushRegistration()).pushManager.getSubscription();
+    if (sub) await sendSubscription(sub);
   } catch {}
+}
+
+async function testNotification(button) {
+  if (button) { button.disabled = true; button.textContent = 'שולח…'; }
+  try {
+    const sub = await step('חיבור לאפליקציה המותקנת', pushRegistration().then(r => r.pushManager.getSubscription()));
+    if (!sub) throw Error('ההתראה לא רשומה במכשיר. כבה והפעל אותה מחדש.');
+    const res = await step('שליחה', fetch(HELPER_URL + '/test', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({endpoint: sub.endpoint})}));
+    const data = await res.json().catch(() => ({}));
+    syncNote = res.ok ? 'נשלחה התראת בדיקה. היא אמורה להגיע תוך כמה שניות.' : res.status === 404 ? 'השירות לא מכיר את המכשיר. כבה והפעל את ההתראה מחדש.' : res.status === 429 ? 'אפשר לשלוח בדיקה פעם בדקה.' : 'השליחה נכשלה (' + (data.status || res.status) + ').';
+  } catch (err) { syncNote = err.message; }
+  render();
 }
 
 async function disableNotifications() {
   try {
-    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    const sub = await step('חיבור לאפליקציה המותקנת', pushRegistration().then(r => r.pushManager.getSubscription()));
     if (sub) { await fetch(HELPER_URL + '/unsubscribe', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({endpoint: sub.endpoint})}); await sub.unsubscribe(); }
   } catch {}
   db.day.push = false; save(); syncNote = 'ההתראה בערב כבויה.'; render();
@@ -115,7 +149,7 @@ function syncSettings() {
   syncNormalize();
   return `<section><h2>התראות ויומנים</h2>
     <p>${db.day.push ? 'ההתראה בערב פעילה, בשעה שבחרת למעלה.' : 'קבל התראה בערב כשהתוכנית למחר מוכנה.'}</p>
-    ${db.day.push ? '<button type="button" onclick="disableNotifications()">כיבוי ההתראה</button>' : '<button type="button" class="primary" onclick="enableNotifications(this)">הפעלת התראה בערב</button>'}
+    ${db.day.push ? '<button type="button" class="primary" onclick="testNotification(this)">שליחת התראת בדיקה</button> <button type="button" onclick="disableNotifications()">כיבוי ההתראה</button>' : '<button type="button" class="primary" onclick="enableNotifications(this)">הפעלת התראה בערב</button>'}
     ${syncNote ? `<p class="muted">${esc(syncNote)}</p>` : ''}
     <h3>יומנים מחוברים</h3>
     ${db.day.calendars.map(c => `<div class="line"><span>${esc(c.name)}<small>${c.error ? esc(c.error) : c.synced ? `${c.count || 0} אירועים · עודכן ${new Date(c.synced).toLocaleTimeString('he-IL', {hour: '2-digit', minute: '2-digit'})}` : 'ממתין לסנכרון'}</small></span>

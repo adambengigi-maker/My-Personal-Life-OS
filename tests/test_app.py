@@ -261,3 +261,32 @@ def _boundary_pause(self):
  self.p.get_by_role('button',name='להשאיר כמו שהוא').click()
  self.assertEqual(self.ev('db.boundaries.length'),1)
 QA.test_boundary_pause=_boundary_pause
+
+def _notification_steps(self):
+ # The helper service is stubbed inside the page, so no request can reach the real service
+ # (in WebKit, requests can go through the app's service worker and skip Playwright routing).
+ self.ev("""window.helperCalls=[];const realFetch=window.fetch;
+  window.fetch=(u,o)=>String(u).startsWith(HELPER_URL)?(helperCalls.push(String(u).slice(HELPER_URL.length)),Promise.resolve(new Response('{"publicKey":"AAAA","ok":true}',{status:200}))):realFetch(u,o);
+  window.PushManager=function(){};window.Notification={requestPermission:()=>Promise.resolve('granted')};
+  window.stubReg=r=>Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{getRegistration:()=>Promise.resolve(r),ready:Promise.resolve(r)}});
+  stubReg({active:{},pushManager:{getSubscription:()=>new Promise(()=>{})}});go('settings')""")
+ calls=lambda:self.ev('helperCalls')
+ # A stuck step must end with a clear message, not silence.
+ self.p.get_by_role('button',name='הפעלת התראה בערב').click()
+ self.p.wait_for_function("document.querySelector('#app').innerText.includes('מפעיל')")
+ self.p.wait_for_function("helperCalls.includes('/vapid')"); self.p.wait_for_timeout(100)
+ stuck="document.querySelector('#app').innerText.includes('רישום אצל אפל')"
+ for _ in range(60):  # the time limit starts only after the earlier steps finish
+  if self.ev(stuck): break
+  self.p.clock.run_for(1000); self.p.wait_for_timeout(20)
+ self.assertTrue(self.ev(stuck),self.ev("document.querySelector('#app').innerText.slice(-400)"))
+ self.assertFalse(self.ev('db.day.push'))
+ # The working path saves on the service and offers a test notification.
+ self.ev("""stubReg({active:{},pushManager:{getSubscription:()=>Promise.resolve({endpoint:'https://push.invalid/x',toJSON(){return {endpoint:this.endpoint,keys:{p256dh:'k',auth:'a'}}}})}})""")
+ self.p.get_by_role('button',name='הפעלת התראה בערב').click()
+ self.p.wait_for_function("document.querySelector('#app').innerText.includes('ההתראה בערב פעילה.')")
+ self.assertTrue(self.ev('db.day.push')); self.assertIn('/subscribe',calls())
+ self.p.get_by_role('button',name='שליחת התראת בדיקה').click()
+ self.p.wait_for_function("document.querySelector('#app').innerText.includes('נשלחה התראת בדיקה')")
+ self.assertIn('/test',calls())
+QA.test_notification_steps=_notification_steps
