@@ -275,9 +275,13 @@ def _notification_steps(self):
  self.p.get_by_role('button',name='הפעלת התראה בערב').click()
  self.p.wait_for_function("document.querySelector('#app').innerText.includes('מפעיל')")
  stuck="document.querySelector('#app').innerText.includes('רישום אצל אפל')"
+ for _ in range(100): # let the key request finish in real time before moving the fake clock
+  if '/vapid' in calls: break
+  self.p.wait_for_timeout(50)
+ self.p.wait_for_timeout(300)
  for _ in range(60):  # the time limit starts only after the earlier steps finish
   if self.ev(stuck): break
-  self.p.clock.run_for(1000)
+  self.p.clock.run_for(1000); self.p.wait_for_timeout(20)
  self.assertTrue(self.ev(stuck),self.ev("document.querySelector('#app').innerText.slice(-400)"))
  self.assertFalse(self.ev('db.day.push'))
  # The working path saves on the service and offers a test notification.
