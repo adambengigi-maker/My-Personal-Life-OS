@@ -1,9 +1,9 @@
 /* Cache only the public application shell, scoped to this installation path. */
-const VERSION = '0.6.3.0';
+const VERSION = '0.6.4.0';
 const prefix = 'lifeos-shell:' + self.registration.scope + ':';
 const cacheName = prefix + VERSION;
 const paths = [
-  'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js', 'myday.js',
+  'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js', 'myday.js', 'boundaries.js',
   'manifest.json', 'life-icon.png', 'lifeos-icon-061-180.png',
   'lifeos-icon-061-192.png', 'lifeos-icon-061-512.png'
 ];

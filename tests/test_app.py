@@ -240,3 +240,23 @@ def _my_day_approve(self):
  self.assertIn('אחר כך',self.p.locator('#app').inner_text())
  self.p.screenshot(path='/tmp/myday-home.png',full_page=True)
 QA.test_my_day_approve=_my_day_approve
+
+def _boundary_pause(self):
+ self.ev("db.boundaries.push({id:'b1',limit:300,reason:'לחסוך לטיול בקיץ'});normalize();save()")
+ def add_expense(text):
+  self.tab('transactions'); self.p.get_by_role('button',name='＋ תנועה').click()
+  f=self.p.locator('#finTx form'); f.locator('[name=text]').fill(text); f.locator('[name=amount]').fill('650'); f.locator('button.primary').click()
+ before=self.ev('db.money.length')
+ add_expense('אוזניות')
+ self.assertTrue(self.p.locator('#boundaryStop').is_visible())
+ self.assertIn('לחסוך לטיול בקיץ',self.p.locator('#boundaryStop').inner_text())
+ self.p.locator('#boundary-no').click()
+ self.assertEqual(self.ev('db.money.length'),before)
+ add_expense('אוזניות')
+ self.p.locator('#boundary-yes').click(); self.flush()
+ self.assertEqual(self.ev('db.money.length'),before+1)
+ self.ev("go('settings')"); self.p.get_by_role('button',name='הסרה').click()
+ self.assertIn('לחסוך לטיול בקיץ',self.p.locator('#boundaryStop').inner_text())
+ self.p.get_by_role('button',name='להשאיר כמו שהוא').click()
+ self.assertEqual(self.ev('db.boundaries.length'),1)
+QA.test_boundary_pause=_boundary_pause
