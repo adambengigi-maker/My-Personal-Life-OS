@@ -231,3 +231,12 @@ class QA(unittest.TestCase):
   self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('נכשלה')")
   self.assertEqual(self.ev('db'),{})
   self.assertEqual(self.ev('vaultStore.exportEncrypted()'),raw)
+
+def _my_day_approve(self):
+ self.ev("db.events.push({id:'m1',text:'פגישה',date:day(),time:'16:00',end:'17:00'});db.tasks.push({id:'t1',text:'להתקשר לביטוח',date:day(),subtasks:[]});db.day.kinds['להתקשר לביטוח']='g';save();go('home')")
+ self.assertIn('התוכנית להיום',self.p.locator('#app').inner_text())
+ self.p.locator('.dayhero button.primary').first.click(); self.flush()
+ self.assertEqual(self.ev("db.day.plans[day()].status"),'approved')
+ self.assertIn('אחר כך',self.p.locator('#app').inner_text())
+ self.p.screenshot(path='/tmp/myday-home.png',full_page=True)
+QA.test_my_day_approve=_my_day_approve
