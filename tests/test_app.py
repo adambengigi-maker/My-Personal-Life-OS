@@ -269,7 +269,7 @@ def _notification_steps(self):
   route.fulfill(status=200,content_type='application/json',headers={'Access-Control-Allow-Origin':'*'},body='{"publicKey":"AAAA","ok":true}')
  self.p.route('https://lifeos-helper.*.workers.dev/**',helper)
  # A stuck step must end with a clear message, not silence.
- self.ev("""window.PushManager=function(){};Notification.requestPermission=()=>Promise.resolve('granted');
+ self.ev("""window.PushManager=function(){};window.Notification={requestPermission:()=>Promise.resolve('granted')};
   navigator.serviceWorker.getRegistration=()=>Promise.resolve({active:{},pushManager:{getSubscription:()=>new Promise(()=>{})}});go('settings')""")
  self.p.get_by_role('button',name='הפעלת התראה בערב').click()
  self.p.wait_for_function("document.querySelector('#app').innerText.includes('מפעיל')")
