@@ -175,7 +175,7 @@ function myDay() {
 function daySettings() {
   dayNormalize();
   return `<section><h2>היום שלי</h2><label for="day-evening">שעת התוכנית למחר</label>
-    <input id="day-evening" type="time" value="${esc(db.day.eveningTime)}" onchange="if(/^\\d{2}:\\d{2}$/.test(this.value)){db.day.eveningTime=this.value;save()}">
+    <input id="day-evening" type="time" value="${esc(db.day.eveningTime)}" onchange="if(/^\\d{2}:\\d{2}$/.test(this.value)){db.day.eveningTime=this.value;save();if(typeof pushRefresh==='function')pushRefresh()}">
     <p class="muted">בשעה הזו תופיע במסך הבית ההצעה למחר.</p></section>`;
 }
 

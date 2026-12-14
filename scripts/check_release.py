@@ -7,7 +7,7 @@ import struct
 from pathlib import Path
 
 PUBLIC = (
-    'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js', 'myday.js', 'boundaries.js',
+    'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js', 'myday.js', 'boundaries.js', 'sync.js',
     'sw.js', 'manifest.json', 'version.json', 'life-icon.png',
     'lifeos-icon-061-180.png', 'lifeos-icon-061-192.png', 'lifeos-icon-061-512.png',
 )
