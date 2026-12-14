@@ -270,17 +270,18 @@ def _notification_steps(self):
  self.p.route('https://lifeos-helper.*.workers.dev/**',helper)
  # A stuck step must end with a clear message, not silence.
  self.ev("""window.PushManager=function(){};window.Notification={requestPermission:()=>Promise.resolve('granted')};
-  navigator.serviceWorker.getRegistration=()=>Promise.resolve({active:{},pushManager:{getSubscription:()=>new Promise(()=>{})}});go('settings')""")
+  window.stubReg=r=>Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{getRegistration:()=>Promise.resolve(r),ready:Promise.resolve(r)}});
+  stubReg({active:{},pushManager:{getSubscription:()=>new Promise(()=>{})}});go('settings')""")
  self.p.get_by_role('button',name='הפעלת התראה בערב').click()
  self.p.wait_for_function("document.querySelector('#app').innerText.includes('מפעיל')")
  stuck="document.querySelector('#app').innerText.includes('רישום אצל אפל')"
  for _ in range(60):  # the time limit starts only after the earlier steps finish
   if self.ev(stuck): break
   self.p.clock.run_for(1000)
- self.assertTrue(self.ev(stuck))
+ self.assertTrue(self.ev(stuck),self.ev("document.querySelector('#app').innerText.slice(-400)"))
  self.assertFalse(self.ev('db.day.push'))
  # The working path saves on the service and offers a test notification.
- self.ev("""navigator.serviceWorker.getRegistration=()=>Promise.resolve({active:{},pushManager:{getSubscription:()=>Promise.resolve({endpoint:'https://web.push.apple.com/x',toJSON(){return {endpoint:this.endpoint,keys:{p256dh:'k',auth:'a'}}}})}})""")
+ self.ev("""stubReg({active:{},pushManager:{getSubscription:()=>Promise.resolve({endpoint:'https://web.push.apple.com/x',toJSON(){return {endpoint:this.endpoint,keys:{p256dh:'k',auth:'a'}}}})}})""")
  self.p.get_by_role('button',name='הפעלת התראה בערב').click()
  self.p.wait_for_function("document.querySelector('#app').innerText.includes('ההתראה בערב פעילה.')")
  self.assertTrue(self.ev('db.day.push')); self.assertIn('/subscribe',calls)
