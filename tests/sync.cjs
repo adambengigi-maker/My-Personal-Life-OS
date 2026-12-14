@@ -55,3 +55,14 @@ test('helper: push payload decrypts with the standard key exchange',async()=>{
   const plain=Buffer.concat([d.update(ct.subarray(0,-16)),d.final()]);
   a.equal(plain.subarray(0,-1).toString(),'שלום');a.equal(plain.at(-1),2);
 });
+test('helper: test notification needs a saved device and waits a minute between tries',async()=>{
+  const w=(await import('../worker/src/index.js')).default, kv=new Map();
+  const env={LIFEOS:{get:async(k,t)=>kv.has(k)?(t==='json'?JSON.parse(kv.get(k)):kv.get(k)):null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)}};
+  const post=(path,body)=>w.fetch(new Request('https://h'+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://adambengigi-maker.github.io'},body:JSON.stringify(body)}),env);
+  a.equal((await post('/test',{endpoint:'https://web.push.apple.com/x'})).status,404);
+  const s={endpoint:'https://web.push.apple.com/x',keys:{p256dh:'k',auth:'a'}};
+  a.equal((await post('/subscribe',{subscription:s,eveningTime:'21:00',tz:'Asia/Jerusalem'})).status,200);
+  const key=[...kv.keys()].find(k=>k.startsWith('sub:'));
+  kv.set(key,JSON.stringify({...JSON.parse(kv.get(key)),tested:Date.now()}));
+  a.equal((await post('/test',{endpoint:s.endpoint})).status,429);
+});

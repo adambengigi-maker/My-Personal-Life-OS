@@ -67,6 +67,17 @@ export default {
       if (typeof body?.endpoint === 'string') await env.LIFEOS.delete(await subKey(body.endpoint));
       return json({ok: true}, 200, origin);
     }
+    if (url.pathname === '/test' && request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      if (typeof body?.endpoint !== 'string') return json({error: 'bad request'}, 400, origin);
+      const name = await subKey(body.endpoint), row = await env.LIFEOS.get(name, 'json');
+      if (!row) return json({error: 'unknown subscription'}, 404, origin);
+      if (row.tested && Date.now() - row.tested < 60000) return json({error: 'wait a minute'}, 429, origin);
+      await env.LIFEOS.put(name, JSON.stringify({...row, tested: Date.now()}));
+      const res = await sendPush(row.subscription, JSON.stringify({title: 'Life OS', body: 'בדיקה: ההתראות עובדות.', url: './'}), await vapid(env), SUBJECT);
+      if (res.status === 404 || res.status === 410) await env.LIFEOS.delete(name);
+      return json({ok: res.ok, status: res.status}, res.ok ? 200 : 502, origin);
+    }
     if (url.pathname === '/ics' && request.method === 'GET') {
       const target = calendarUrl(url.searchParams.get('url'));
       if (!target) return json({error: 'calendar address not supported'}, 400, origin);

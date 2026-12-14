@@ -1,5 +1,5 @@
 /* Cache only the public application shell, scoped to this installation path. */
-const VERSION = '0.6.5.0';
+const VERSION = '0.6.5.1';
 const prefix = 'lifeos-shell:' + self.registration.scope + ':';
 const cacheName = prefix + VERSION;
 const paths = [
