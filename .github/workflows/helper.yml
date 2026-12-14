@@ -1,0 +1,43 @@
+name: Life OS helper service
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Find the Cloudflare account and storage
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
+          api() { curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          account=$(api https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id')
+          test -n "$account" && test "$account" != null
+          echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+          ns=$(api "https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces?per_page=100" | jq -r '.result[] | select(.title=="lifeos-helper") | .id' | head -1)
+          if [ -z "$ns" ]; then
+            ns=$(api -X POST "https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces" -d '{"title":"lifeos-helper"}' | jq -r '.result.id')
+          fi
+          sed -i "s/KV_NAMESPACE_ID/$ns/" worker/wrangler.toml
+          sub=$(api "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" | jq -r '.result.subdomain // empty' || true)
+          if [ -z "$sub" ]; then
+            sub="lifeos-$(openssl rand -hex 3)"
+            api -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" -d "{\"subdomain\":\"$sub\"}" > /dev/null
+          fi
+          echo "SUBDOMAIN=$sub" >> "$GITHUB_ENV"
+      - name: Deploy
+        working-directory: worker
+        run: npx --yes wrangler@4.53.0 deploy
+      - name: Check the service answers
+        run: |
+          set -euo pipefail
+          url="https://lifeos-helper.$SUBDOMAIN.workers.dev"
+          for i in 1 2 3 4 5 6; do curl -fsS "$url/vapid" && break || sleep 10; done
+          echo "Helper service address: $url" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,9 +1,9 @@
 /* Cache only the public application shell, scoped to this installation path. */
-const VERSION = '0.6.4.0';
+const VERSION = '0.6.5.0';
 const prefix = 'lifeos-shell:' + self.registration.scope + ':';
 const cacheName = prefix + VERSION;
 const paths = [
-  'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js', 'myday.js', 'boundaries.js',
+  'index.html', 'finance-061.js', 'vault.js', 'vault-store.js', 'vault-ui.js', 'myday.js', 'boundaries.js', 'sync.js',
   'manifest.json', 'life-icon.png', 'lifeos-icon-061-180.png',
   'lifeos-icon-061-192.png', 'lifeos-icon-061-512.png'
 ];
@@ -40,5 +40,25 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(cacheName);
     const cached = await cache.match(navigation ? index : address);
     return cached || fetch(event.request);
+  })());
+});
+
+self.addEventListener('push', event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = {body: event.data?.text() || ''}; }
+  event.waitUntil(self.registration.showNotification(data.title || 'Life OS', {
+    body: data.body || 'התוכנית למחר מוכנה.', icon: 'lifeos-icon-061-192.png', lang: 'he', dir: 'rtl',
+    data: {url: new URL(data.url || './', self.registration.scope).href}
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = event.notification.data?.url || self.registration.scope;
+  event.waitUntil((async () => {
+    for (const client of await self.clients.matchAll({type: 'window', includeUncontrolled: true})) {
+      if (client.url.startsWith(self.registration.scope)) return client.focus();
+    }
+    return self.clients.openWindow(target);
   })());
 });
