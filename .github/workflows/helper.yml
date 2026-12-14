@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,19 +18,28 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
-          api() { curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
-          account=$(api https://api.cloudflare.com/client/v4/accounts | jq -r '.result[0].id')
-          test -n "$account" && test "$account" != null
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          check() { echo "$1" | jq -e '.success' > /dev/null || { echo "Cloudflare said: $(echo "$1" | jq -c '.errors')"; exit 1; }; }
+          r=$(api https://api.cloudflare.com/client/v4/user/tokens/verify); echo "Token check: $(echo "$r" | jq -c '{success,errors}')"; echo "Token status: $(echo "$r" | jq -r '.result.status')"
+          account="${CLOUDFLARE_ACCOUNT_ID:-}"
+          if [ -z "$account" ]; then
+            r=$(api "https://api.cloudflare.com/client/v4/accounts?per_page=5"); check "$r"
+            echo "Accounts visible to the token: $(echo "$r" | jq '.result | length')"
+            account=$(echo "$r" | jq -r '.result[0].id // empty')
+          fi
+          test -n "$account" || { echo "The token cannot see any account. Add the Account Settings Read permission or set CLOUDFLARE_ACCOUNT_ID."; exit 1; }
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
-          ns=$(api "https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces?per_page=100" | jq -r '.result[] | select(.title=="lifeos-helper") | .id' | head -1)
+          r=$(api "https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces?per_page=100"); check "$r"
+          ns=$(echo "$r" | jq -r '.result[] | select(.title=="lifeos-helper") | .id' | head -1)
           if [ -z "$ns" ]; then
-            ns=$(api -X POST "https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces" -d '{"title":"lifeos-helper"}' | jq -r '.result.id')
+            r=$(api -X POST "https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces" -d '{"title":"lifeos-helper"}'); check "$r"
+            ns=$(echo "$r" | jq -r '.result.id')
           fi
           sed -i "s/KV_NAMESPACE_ID/$ns/" worker/wrangler.toml
           sub=$(api "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" | jq -r '.result.subdomain // empty' || true)
           if [ -z "$sub" ]; then
             sub="lifeos-$(openssl rand -hex 3)"
-            api -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" -d "{\"subdomain\":\"$sub\"}" > /dev/null
+            r=$(api -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" -d "{\"subdomain\":\"$sub\"}"); check "$r"
           fi
           echo "SUBDOMAIN=$sub" >> "$GITHUB_ENV"
       - name: Deploy
