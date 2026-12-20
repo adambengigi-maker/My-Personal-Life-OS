@@ -29,7 +29,7 @@ test('synced meetings count as fixed in My Day',()=>{
   r(`db.day.calendars=[{id:'c1',name:'עבודה',url:'https://x'}];applyCalendar(db.day.calendars[0],icsParse(${JSON.stringify(ics)}))`);
   a.equal(r("dayProposal('2026-12-16').find(b=>b.text==='פגישת צוות').kind"),'f');
 });
-test('settings show once the helper service address is set',()=>{const r=setup();a.match(r('syncSettings()'),/הפעלת התראה בערב/);a.match(r('HELPER_URL'),/^https:\/\/lifeos-helper\.[a-z0-9-]+\.workers\.dev$/)});
+test('settings show once the helper service address is set',()=>{const r=setup();a.match(r('syncSettings()'),/הפעלת התראה בערב/);a.match(r('HELPER_URL'),/^https:\/\/lifeos-helper[a-z0-9.-]*\.(workers|pages)\.dev$/)});
 test('helper: calendar address allowlist and evening window',async()=>{
   const w=await import('../worker/src/index.js');
   a.ok(w.calendarUrl('webcal://p12-caldav.icloud.com/published/2/abc'));

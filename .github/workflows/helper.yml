@@ -36,6 +36,7 @@ jobs:
             ns=$(echo "$r" | jq -r '.result.id')
           fi
           sed -i "s/KV_NAMESPACE_ID/$ns/" worker/wrangler.toml
+          echo "KV_ID=$ns" >> "$GITHUB_ENV"
           sub=$(api "https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain" | jq -r '.result.subdomain // empty' || true)
           if [ -z "$sub" ]; then
             sub="lifeos-$(openssl rand -hex 3)"
@@ -47,7 +48,29 @@ jobs:
         run: npx --yes wrangler@4.53.0 deploy
       - name: Check the service answers
         run: |
-          set -euo pipefail
+          set -uo pipefail
           url="https://lifeos-helper.$SUBDOMAIN.workers.dev"
           for i in 1 2 3 4 5 6; do curl -fsS "$url/vapid" && break || sleep 10; done
           echo "Helper service address: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Second address on pages.dev with the same code and storage, for phones that cannot reach workers.dev.
+      # The evening sending stays in the worker above (Pages has no schedule).
+      - name: Deploy the pages.dev address
+        run: |
+          set -euo pipefail
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          check() { echo "$1" | jq -e '.success' > /dev/null || { echo "Cloudflare said: $(echo "$1" | jq -c '.errors')"; echo "If this is an authentication error, add the permission Account > Cloudflare Pages > Edit to the token."; exit 1; }; }
+          name="lifeos-helper-$SUBDOMAIN"
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects"
+          config="{\"kv_namespaces\":{\"LIFEOS\":{\"namespace_id\":\"$KV_ID\"}},\"compatibility_date\":\"2025-01-01\"}"
+          r=$(api "$base/$name")
+          if ! echo "$r" | jq -e '.success' > /dev/null; then
+            r=$(api -X POST "$base" -d "{\"name\":\"$name\",\"production_branch\":\"main\",\"deployment_configs\":{\"production\":$config,\"preview\":$config}}"); check "$r"
+          else
+            r=$(api -X PATCH "$base/$name" -d "{\"deployment_configs\":{\"production\":$config,\"preview\":$config}}"); check "$r"
+          fi
+          host=$(echo "$r" | jq -r '.result.subdomain')
+          mkdir -p /tmp/pages && cp worker/pages/_worker.js /tmp/pages/ && cp -r worker/src /tmp/src
+          (cd /tmp && npx --yes wrangler@4.53.0 pages deploy pages --project-name "$name" --branch main --commit-dirty=true)
+          url="https://$host"
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS "$url/vapid" && break || sleep 15; done
+          echo "Pages address: $url" | tee -a "$GITHUB_STEP_SUMMARY"
