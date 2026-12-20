@@ -11,22 +11,46 @@ function setup(){
 }
 const ics=`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a1\r\nSUMMARY:פגישת צוות\r\nDTSTART:20261216T080000Z\r\nDTEND:20261216T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a2\r\nSUMMARY:בוטל\r\nSTATUS:CANCELLED\r\nDTSTART:20261216T100000Z\r\nDTEND:20261216T110000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a3\r\nSUMMARY:חוזר מורכב\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\nDTSTART:20261216T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR`;
 test('calendar link events are parsed in local time and cancelled ones are skipped',()=>{
-  const r=setup(); const ev=JSON.parse(r(`JSON.stringify(icsParse(${JSON.stringify(ics)}))`));
-  a.equal(ev.length,1); a.equal(ev[0].time,'10:00'); a.equal(ev[0].end,'11:00'); a.equal(ev[0].text,'פגישת צוות');
+  const r=setup(); const ev=JSON.parse(r(`JSON.stringify(icsParse(${JSON.stringify(ics)},'2026-12-10','2026-12-20'))`));
+  const team=ev.filter(e=>e.text==='פגישת צוות'); a.equal(team.length,1); a.equal(team[0].time,'10:00'); a.equal(team[0].end,'11:00');
+  a.equal(ev.some(e=>e.text==='בוטל'),false);
+  a.deepEqual(ev.filter(e=>e.text==='חוזר מורכב').map(e=>e.date),['2026-12-16']); // Mon/Wed repeat: only Wed 16 falls inside this window
+});
+const outlook=[
+ 'BEGIN:VCALENDAR','BEGIN:VTIMEZONE','TZID:Israel Standard Time','END:VTIMEZONE',
+ 'BEGIN:VEVENT','UID:w1','SUMMARY:סטנדאפ','DTSTART;TZID=Israel Standard Time:20261102T090000','DTEND;TZID=Israel Standard Time:20261102T091500',
+ 'RRULE:FREQ=WEEKLY;UNTIL=20270301T070000Z;INTERVAL=1;BYDAY=MO,WE;WKST=SU','EXDATE;TZID=Israel Standard Time:20261223T090000','END:VEVENT',
+ 'BEGIN:VEVENT','UID:w1','RECURRENCE-ID;TZID=Israel Standard Time:20261221T090000','SUMMARY:סטנדאפ (הוזז)','DTSTART;TZID=Israel Standard Time:20261221T130000','DTEND;TZID=Israel Standard Time:20261221T131500','END:VEVENT',
+ 'BEGIN:VEVENT','UID:w1','RECURRENCE-ID;TZID=Israel Standard Time:20261228T090000','STATUS:CANCELLED','DTSTART;TZID=Israel Standard Time:20261228T090000','END:VEVENT',
+ 'BEGIN:VEVENT','UID:m1','SUMMARY:ועדה','DTSTART;TZID="Israel Standard Time":20260908T160000','DTEND;TZID="Israel Standard Time":20260908T170000','RRULE:FREQ=MONTHLY;BYDAY=2TU','END:VEVENT',
+ 'BEGIN:VEVENT','UID:d1','SUMMARY:ריצה','DTSTART;TZID=Israel Standard Time:20150101T060000','DTEND;TZID=Israel Standard Time:20150101T063000','RRULE:FREQ=DAILY;INTERVAL=2','END:VEVENT',
+ 'BEGIN:VEVENT','UID:c1','SUMMARY:קורס','DTSTART:20261221T150000Z','DTEND:20261221T160000Z','RRULE:FREQ=WEEKLY;COUNT=2','END:VEVENT',
+ 'BEGIN:VEVENT','UID:a1','SUMMARY:חופש','DTSTART;VALUE=DATE:20261224','DTEND;VALUE=DATE:20261225','END:VEVENT',
+ 'END:VCALENDAR'].join('\r\n');
+test('Outlook links: Windows time zones, repeats, skipped and moved meetings',()=>{
+  const r=setup(); const ev=JSON.parse(r(`JSON.stringify(icsParse(${JSON.stringify(outlook)},'2026-12-20','2027-01-31'))`));
+  const on=t=>ev.filter(e=>e.text===t).map(e=>e.date+' '+e.time);
+  a.deepEqual(on('סטנדאפ').slice(0,4),['2026-12-30 09:00','2027-01-04 09:00','2027-01-06 09:00','2027-01-11 09:00']);
+  a.deepEqual(on('סטנדאפ (הוזז)'),['2026-12-21 13:00']);
+  a.equal(ev.find(e=>e.text==='סטנדאפ (הוזז)').end,'13:15');
+  a.deepEqual(on('ועדה'),['2027-01-12 16:00']);
+  a.equal(on('ריצה').length,21); a.ok(on('ריצה').every(x=>x.endsWith('06:00')));
+  a.deepEqual(on('קורס'),['2026-12-21 17:00','2026-12-28 17:00']);
+  a.deepEqual(on('חופש'),['2026-12-24 ']);
 });
 test('a resync replaces only that calendar and keeps ids stable',()=>{
   const r=setup();
   r("db.events=[{id:'mine',text:'שלי',date:'2026-12-16',time:'12:00'}];db.day.calendars=[{id:'c1',name:'עבודה',url:'https://calendar.google.com/x.ics'}]");
-  r(`applyCalendar(db.day.calendars[0],icsParse(${JSON.stringify(ics)}))`);
-  const id=r("db.events.find(x=>x.calId==='c1').id");
-  r(`applyCalendar(db.day.calendars[0],icsParse(${JSON.stringify(ics)}))`);
-  a.equal(r("db.events.filter(x=>x.calId==='c1').length"),1);
-  a.equal(r("db.events.find(x=>x.calId==='c1').id"),id);
+  const sync=()=>r(`applyCalendar(db.day.calendars[0],icsParse(${JSON.stringify(ics)},'2026-12-10','2026-12-20'))`);
+  sync(); const id=r("db.events.find(x=>x.calId==='c1'&&x.text==='פגישת צוות').id");
+  sync();
+  a.equal(r("db.events.filter(x=>x.calId==='c1').length"),2);
+  a.equal(r("db.events.find(x=>x.calId==='c1'&&x.text==='פגישת צוות').id"),id);
   a.equal(r("db.events.some(x=>x.id==='mine')"),true);
 });
 test('synced meetings count as fixed in My Day',()=>{
   const r=setup();
-  r(`db.day.calendars=[{id:'c1',name:'עבודה',url:'https://x'}];applyCalendar(db.day.calendars[0],icsParse(${JSON.stringify(ics)}))`);
+  r(`db.day.calendars=[{id:'c1',name:'עבודה',url:'https://x'}];applyCalendar(db.day.calendars[0],icsParse(${JSON.stringify(ics)},'2026-12-10','2026-12-20'))`);
   a.equal(r("dayProposal('2026-12-16').find(b=>b.text==='פגישת צוות').kind"),'f');
 });
 test('settings show once the helper service address is set',()=>{const r=setup();a.match(r('syncSettings()'),/הפעלת התראה בערב/);a.match(r('HELPER_URL'),/^https:\/\/lifeos-helper[a-z0-9.-]*\.(workers|pages)\.dev$/)});
