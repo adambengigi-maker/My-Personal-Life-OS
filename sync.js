@@ -78,25 +78,124 @@ async function disableNotifications() {
   db.day.push = false; save(); syncNote = 'ההתראה בערב כבויה.'; render();
 }
 
-/* Parse simple calendar events. Complex repeats and multi-day events are skipped, like the file import. */
-function icsParse(raw) {
-  raw = raw.replace(/\r?\n[ \t]/g, '');
-  const out = [], un = v => (v || '').replace(/\\[nN]/g, '\n').replace(/\\([,;\\])/g, '$1');
-  for (const b of raw.split('BEGIN:VEVENT').slice(1)) {
-    const p = {};
-    for (const l of b.split('END:VEVENT')[0].split(/\r?\n/)) { const i = l.indexOf(':'); if (i > 0) p[l.slice(0, i).split(';')[0].toUpperCase()] = {key: l.slice(0, i), v: l.slice(i + 1)}; }
-    try {
-      const a = parseICSDate(p.DTSTART), z = parseICSDate(p.DTEND), r = p.RRULE?.v || '';
-      if (!a.date || p['RECURRENCE-ID'] || p.EXDATE) continue;
-      if (z.time && z.date !== a.date || !a.time && z.date && z.date !== plusDays(a.date, 1)) continue;
-      if (r && !/^FREQ=(DAILY|WEEKLY|MONTHLY)(;UNTIL=\d{8}(T\d{6}Z?)?)?$/.test(r)) continue;
-      if (/^CANCELLED$/i.test(p.STATUS?.v || '')) continue;
-      out.push({text: un(p.SUMMARY?.v) || 'אירוע', date: a.date, time: a.time, end: z.time && z.time > a.time ? z.time : '',
-        address: un(p.LOCATION?.v), repeat: r.match(/FREQ=(\w+)/)?.[1].toLowerCase() || '',
-        until: (r.match(/UNTIL=(\d{8})/)?.[1] || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'), icsUid: p.UID?.v || ''});
-    } catch {}
+/* Calendar links (Outlook, Google, iCloud). Repeating events are expanded into single days
+   inside a window, with skipped days (EXDATE) and moved single meetings (RECURRENCE-ID). */
+const WINDOWS_TZ = {'Israel Standard Time': 'Asia/Jerusalem', 'Jerusalem Standard Time': 'Asia/Jerusalem', 'UTC': 'UTC',
+  'GMT Standard Time': 'Europe/London', 'W. Europe Standard Time': 'Europe/Berlin', 'Romance Standard Time': 'Europe/Paris',
+  'Central Europe Standard Time': 'Europe/Budapest', 'Central European Standard Time': 'Europe/Warsaw', 'E. Europe Standard Time': 'Europe/Chisinau',
+  'FLE Standard Time': 'Europe/Kiev', 'GTB Standard Time': 'Europe/Bucharest', 'Russian Standard Time': 'Europe/Moscow', 'Turkey Standard Time': 'Europe/Istanbul',
+  'Arabian Standard Time': 'Asia/Dubai', 'India Standard Time': 'Asia/Kolkata', 'China Standard Time': 'Asia/Shanghai', 'Tokyo Standard Time': 'Asia/Tokyo',
+  'Eastern Standard Time': 'America/New_York', 'Central Standard Time': 'America/Chicago', 'Mountain Standard Time': 'America/Denver',
+  'Pacific Standard Time': 'America/Los_Angeles', 'AUS Eastern Standard Time': 'Australia/Sydney'};
+const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+
+function icsZone(name) {
+  if (!name) return '';
+  name = name.replace(/^"|"$/g, '');
+  const z = WINDOWS_TZ[name] || name.replace(/^\/[^/]+\/[^/]+\//, '');
+  try { new Intl.DateTimeFormat('en', {timeZone: z}); return z; } catch { return ''; }
+}
+
+/* "20261216T080000" in zone (or UTC when z, or the phone's own zone) -> {date, time} on this phone. */
+function icsLocal(date, hms, zone, utc) {
+  const [y, mo, d] = date.split('-').map(Number), h = +hms.slice(0, 2), mi = +hms.slice(2, 4), sec = +hms.slice(4, 6) || 0;
+  let dt;
+  if (utc) dt = new Date(Date.UTC(y, mo - 1, d, h, mi, sec));
+  else if (zone) {
+    const fmt = new Intl.DateTimeFormat('en-GB', {timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'});
+    let ms = Date.UTC(y, mo - 1, d, h, mi, sec); const target = ms;
+    for (let i = 0; i < 3; i++) { const a = Object.fromEntries(fmt.formatToParts(new Date(ms)).map(x => [x.type, x.value])); ms += target - Date.UTC(+a.year, +a.month - 1, +a.day, +a.hour, +a.minute, +a.second); }
+    dt = new Date(ms);
+  } else dt = new Date(y, mo - 1, d, h, mi, sec);
+  return {date: localDate(dt), time: String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0')};
+}
+
+function icsValue(prop) {
+  const m = prop.v.trim().match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{6})(Z)?)?$/);
+  if (!m) return null;
+  return {date: `${m[1]}-${m[2]}-${m[3]}`, hms: m[4] || '', utc: !!m[5], zone: icsZone(prop.key.match(/TZID=("[^"]+"|[^;:]+)/i)?.[1])};
+}
+
+function dayIndex(date) { const [y, m, d] = date.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); }
+function fromIndex(i) { return new Date(i * 86400000).toISOString().slice(0, 10); }
+
+/* All start days (in the event's own calendar) of a repeating rule, up to the window end. */
+function ruleDays(start, rule, last, first = start) {
+  const r = Object.fromEntries(rule.split(';').map(x => x.split('=')).filter(x => x.length === 2).map(([k, v]) => [k.toUpperCase(), v]));
+  const every = Math.max(1, +r.INTERVAL || 1), count = +r.COUNT || 0, until = r.UNTIL ? `${r.UNTIL.slice(0, 4)}-${r.UNTIL.slice(4, 6)}-${r.UNTIL.slice(6, 8)}` : '';
+  const end = until && until < last ? until : last, s0 = dayIndex(start), sd = new Date(start + 'T12:00:00Z');
+  const byday = (r.BYDAY || '').split(',').filter(Boolean).map(x => ({n: +(x.match(/^[+-]?\d+/)?.[0] || 0), d: DAY_CODES.indexOf(x.slice(-2))}));
+  const bymd = (r.BYMONTHDAY || '').split(',').filter(Boolean).map(Number);
+  const out = [];
+  const add = d => { if (d >= start && d <= end && (!count || out.length < count)) out.push(d); };
+  if (!['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(r.FREQ)) return [start];
+  // Without COUNT, jump close to the window instead of walking from a start years ago.
+  const gap = count ? 0 : Math.max(0, dayIndex(first) - s0), fd = new Date(first + 'T12:00:00Z');
+  const k0 = !gap ? 0 : r.FREQ === 'DAILY' ? Math.floor(gap / every) : r.FREQ === 'WEEKLY' ? Math.max(0, Math.floor(gap / (7 * every)) - 1)
+    : Math.max(0, Math.floor(((fd.getUTCFullYear() - sd.getUTCFullYear()) * 12 + fd.getUTCMonth() - sd.getUTCMonth()) / (r.FREQ === 'YEARLY' ? 12 * every : every)) - 1);
+  for (let k = k0; k < k0 + 2000 && (!count || out.length < count); k++) {
+    if (r.FREQ === 'DAILY') { const d = fromIndex(s0 + k * every); if (d > end) break; add(d); }
+    else if (r.FREQ === 'WEEKLY') {
+      const week0 = s0 - sd.getUTCDay() + k * 7 * every; if (fromIndex(week0) > end) break;
+      const days = byday.length ? byday.map(x => x.d).sort((a, b) => a - b) : [sd.getUTCDay()];
+      for (const wd of days) add(fromIndex(week0 + wd));
+    } else {
+      const months = r.FREQ === 'YEARLY' ? 12 * k * every : k * every;
+      const y = sd.getUTCFullYear() + Math.floor((sd.getUTCMonth() + months) / 12), mo = (sd.getUTCMonth() + months) % 12;
+      const first = `${y}-${String(mo + 1).padStart(2, '0')}-01`; if (first > end) break;
+      const len = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate(), cand = [];
+      if (byday.length) for (const {n, d} of byday) {
+        const all = []; for (let day = 1; day <= len; day++) if (new Date(Date.UTC(y, mo, day)).getUTCDay() === d) all.push(day);
+        if (!n) cand.push(...all); else { const pick = n > 0 ? all[n - 1] : all[all.length + n]; if (pick) cand.push(pick); }
+      } else for (const md of bymd.length ? bymd : [sd.getUTCDate()]) { const day = md < 0 ? len + md + 1 : md; if (day >= 1 && day <= len) cand.push(day); }
+      for (const day of [...new Set(cand)].sort((a, b) => a - b)) add(`${y}-${String(mo + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+    }
   }
   return out;
+}
+
+function icsParse(raw, from = plusDays(day(), -7), to = plusDays(day(), 90)) {
+  raw = raw.replace(/\r?\n[ \t]/g, '');
+  const un = v => (v || '').replace(/\\[nN]/g, '\n').replace(/\\([,;\\])/g, '$1');
+  const items = [], moved = new Map();
+  for (const b of raw.split('BEGIN:VEVENT').slice(1)) {
+    const p = {}, ex = [];
+    for (const l of b.split('END:VEVENT')[0].split(/\r?\n/)) {
+      const i = l.indexOf(':'); if (i <= 0) continue;
+      const name = l.slice(0, i).split(';')[0].toUpperCase(), prop = {key: l.slice(0, i), v: l.slice(i + 1)};
+      if (name === 'EXDATE') for (const v of prop.v.split(',')) ex.push({key: prop.key, v}); else p[name] = prop;
+    }
+    const start = p.DTSTART && icsValue(p.DTSTART);
+    if (!start || /^CANCELLED$/i.test(p.STATUS?.v || '')) { if (p['RECURRENCE-ID'] && p.UID) moved.set(p.UID.v + '|' + icsValue(p['RECURRENCE-ID'])?.date, null); continue; }
+    const item = {p, start, end: p.DTEND && icsValue(p.DTEND), ex: new Set(ex.map(icsValue).filter(Boolean).map(x => x.date)), uid: p.UID?.v || ''};
+    if (p['RECURRENCE-ID']) { const rid = icsValue(p['RECURRENCE-ID']); if (rid) moved.set(item.uid + '|' + rid.date, item); continue; }
+    items.push(item);
+  }
+  const out = [];
+  const emit = (it, dayInZone) => {
+    const {start, end, p} = it;
+    let date = dayInZone, time = '', stop = '';
+    if (start.hms) {
+      const a = icsLocal(dayInZone, start.hms, start.zone, start.utc); date = a.date; time = a.time;
+      if (end?.hms) {
+        const shift = dayIndex(end.date) - dayIndex(start.date), b = icsLocal(fromIndex(dayIndex(dayInZone) + shift), end.hms, end.zone, end.utc);
+        if (b.date !== a.date) return; stop = b.time > a.time ? b.time : '';
+      }
+    } else if (end && !end.hms && dayIndex(end.date) - dayIndex(start.date) > 1) return;
+    if (date < from || date > to) return;
+    out.push({text: un(p.SUMMARY?.v) || 'אירוע', date, time, end: stop, address: un(p.LOCATION?.v), repeat: '', until: '', icsUid: it.uid});
+  };
+  for (const it of items) {
+    const days = it.p.RRULE ? ruleDays(it.start.date, it.p.RRULE.v, plusDays(to, 1), plusDays(from, -1)) : [it.start.date];
+    for (const d of days) {
+      if (it.ex.has(d)) continue;
+      const key = it.uid + '|' + d;
+      if (moved.has(key)) { const m = moved.get(key); if (m) { emit(m, m.start.date); moved.delete(key); } continue; }
+      emit(it, d);
+    }
+  }
+  for (const m of moved.values()) if (m) emit(m, m.start.date);
+  return out.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 }
 
 /* Replace the events of one linked calendar with what the link returns now. */
