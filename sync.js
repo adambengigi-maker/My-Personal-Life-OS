@@ -1,5 +1,5 @@
 /* Life OS: evening notifications and read-only calendar links, through the helper service. */
-const HELPER_URL = 'https://lifeos-helper.lifeos-99db4c.workers.dev';
+const HELPER_URL = 'https://lifeos-helper-lifeos-99db4c.pages.dev';
 const helperReady = () => Boolean(HELPER_URL);
 let syncBusy = false, syncNote = '';
 
