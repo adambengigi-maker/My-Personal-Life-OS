@@ -83,7 +83,7 @@ class QA(unittest.TestCase):
     self.assertEqual({key:row[key] for key in original},original)
 
  def test_manual_lock_wrong_password_and_reload(self):
-  self.p.locator('#nav button').last.click()
+  self.p.locator('#lock-btn').click()
   self.p.locator('#vault-password').wait_for()
   self.assertEqual(self.ev('db'),{})
   self.assertEqual(self.p.locator('#nav button').count(),0)
@@ -290,3 +290,24 @@ def _notification_steps(self):
  self.p.wait_for_function("document.querySelector('#app').innerText.includes('נשלחה התראת בדיקה')")
  self.assertIn('/test',calls())
 QA.test_notification_steps=_notification_steps
+
+def _glass_navigation(self):
+ # The approved five-button bar: home, discover, agent (center), calendar, management.
+ nav=self.p.locator('#nav button')
+ self.assertEqual(nav.count(),5)
+ self.assertEqual(self.p.locator('#nav button.active').inner_text().strip(),'בית')
+ self.assertEqual(self.p.locator('#nav .agentbtn').get_attribute('aria-label'),'הסוכן')
+ self.assertEqual(self.p.locator('.world').count(),3)
+ # The greeting uses the saved name, and the name survives a reload.
+ self.ev("go('settings')"); self.p.locator('#profile-name').fill('דנה'); self.p.locator('#profile-name').dispatch_event('change'); self.flush()
+ self.p.reload(); self.unlock(self.p); self.ev("go('home')")
+ self.assertIn('דנה',self.p.locator('.greet h1').inner_text())
+ self.p.locator('.world-body').click(); self.assertIn('BODY',self.p.locator('#app h1').inner_text())
+ self.assertEqual(self.p.locator('#nav button.active').inner_text().strip(),'בית')
+ nav.nth(4).click(); self.assertEqual(self.ev('page'),'life')
+ self.p.locator('#nav .agentbtn').click(); self.assertEqual(self.ev('page'),'add')
+ nav.nth(1).click(); self.assertIn('גילוי',self.p.locator('#app h1').inner_text())
+ self.p.locator('#profile-btn').click(); self.assertEqual(self.ev('page'),'settings')
+ # The new font and icon are part of the cached app shell, so they work offline.
+ self.assertEqual(self.ev("document.querySelector('link[rel=apple-touch-icon]').getAttribute('href')"),'lifeos-icon-070-180.png')
+QA.test_glass_navigation=_glass_navigation
