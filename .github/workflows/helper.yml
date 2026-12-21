@@ -1,6 +1,12 @@
 name: Life OS helper service
 on:
   workflow_dispatch:
+    inputs:
+      reset_agent_devices:
+        description: Forget the devices paired with the smart agent (the app pairs again on its next question)
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -9,6 +15,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,6 +53,19 @@ jobs:
       - name: Deploy
         working-directory: worker
         run: npx --yes wrangler@4.53.0 deploy
+      # The smart agent's key goes from the GitHub secret straight to Cloudflare as a secret; it is never printed.
+      - name: Give the agent its key
+        working-directory: worker
+        run: |
+          set -euo pipefail
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: the agent stays off."; exit 0; fi
+          printf '%s' "$ANTHROPIC_API_KEY" | npx --yes wrangler@4.53.0 secret put ANTHROPIC_API_KEY
+      - name: Forget paired agent devices
+        if: ${{ inputs.reset_agent_devices }}
+        run: |
+          set -euo pipefail
+          curl -sS -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$KV_ID/values/agent:devices" | jq -c '{success,errors}'
       - name: Check the service answers
         run: |
           set -uo pipefail
@@ -70,6 +90,7 @@ jobs:
           fi
           host=$(echo "$r" | jq -r '.result.subdomain')
           mkdir -p /tmp/pages && cp worker/pages/_worker.js /tmp/pages/ && cp -r worker/src /tmp/src
+          if [ -n "$ANTHROPIC_API_KEY" ]; then printf '%s' "$ANTHROPIC_API_KEY" | npx --yes wrangler@4.53.0 pages secret put ANTHROPIC_API_KEY --project-name "$name"; fi
           (cd /tmp && npx --yes wrangler@4.53.0 pages deploy pages --project-name "$name" --branch main --commit-dirty=true)
           url="https://$host"
           for i in 1 2 3 4 5 6 7 8 9 10 11 12; do curl -fsS "$url/vapid" && break || sleep 15; done

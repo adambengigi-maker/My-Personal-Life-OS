@@ -345,3 +345,23 @@ def _share_inbox(self):
  self.assertEqual(self.p.locator('section.inbox').count(),0)
  self.flush()
 QA.test_share_inbox=_share_inbox
+
+def _agent_chat(self):
+ # The helper is stubbed in-page (WebKit sends page fetches through the app's service worker, past Playwright routing).
+ self.ev("""window.agentCalls=[];const realFetch=window.fetch;
+  window.fetch=(u,o)=>{u=String(u);if(!u.startsWith(HELPER_URL+'/agent/'))return realFetch(u,o);agentCalls.push(JSON.parse(o.body));
+   return Promise.resolve(new Response(JSON.stringify({reply:'הוספתי הצעה למשימה.',actions:[{type:'add_task',text:'לקנות מתנה לדנה',date:'2026-12-04',time:'',id:''}],left:59}),{status:200}))};go('add')""")
+ self.p.locator('#agent-text').fill('תזכיר לי לקנות מתנה לדנה מחר')
+ self.p.get_by_role('button',name='שלח').click()
+ self.p.locator('.agent-act').wait_for()
+ self.assertIn('לקנות מתנה לדנה',self.p.locator('.agent-act').inner_text())
+ self.assertEqual(self.ev("db.tasks.some(t=>t.text==='לקנות מתנה לדנה')"),False)
+ sent=self.ev('agentCalls[0]')
+ self.assertEqual(sent['mode'],'chat'); self.assertEqual(sent['messages'][-1]['text'],'תזכיר לי לקנות מתנה לדנה מחר')
+ self.assertNotIn('money',sent['context']); self.assertNotIn('7,900',json.dumps(sent,ensure_ascii=False))
+ self.p.locator('.agent-act').get_by_role('button',name='אשר').click()
+ self.assertEqual(self.ev("db.tasks.filter(t=>t.text==='לקנות מתנה לדנה'&&t.date==='2026-12-04').length"),1)
+ self.assertIn('בוצע',self.p.locator('.agent-act').inner_text())
+ self.ev("go('settings')"); self.assertIn('מה הסוכן יודע עליי',self.p.locator('#app').inner_text())
+
+QA.test_agent_chat=_agent_chat
