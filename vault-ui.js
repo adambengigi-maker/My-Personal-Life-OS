@@ -50,9 +50,16 @@ function activeVault(epoch) {
   return vaultActive && vaultEpoch === epoch;
 }
 
+let vaultStatusTimer = 0;
 function setVaultStatus(message) {
   vaultStatus.textContent = message;
   vaultStatus.hidden = !message;
+  clearTimeout(vaultStatusTimer);
+  // A floating notice: short confirmations fade quickly, problems stay longer.
+  if (message && !message.endsWith('…')) {
+    const problem = /נכשל|לא |אינו|אינה/.test(message);
+    vaultStatusTimer = setTimeout(() => { vaultStatus.hidden = true; }, problem ? 10000 : 4000);
+  }
 }
 
 function persist(data) {
@@ -232,17 +239,21 @@ async function restore(event) {
   if (!file || !vaultActive || restoreBusy || document.querySelector('#vault-backup-dialog')) return;
   setVaultStatus('בודק את קובץ הגיבוי…');
   const epoch = vaultEpoch;
+  let failure = 'שחזור נכשל: הקובץ שנבחר אינו גיבוי של Life OS. בחר את הקובץ lifeos-backup-encrypted.json.';
   try {
     let candidate = JSON.parse(await file.text());
     if (!activeVault(epoch)) return;
     if (candidate?.format === 'LifeOS-vault') {
       const password = await askBackupPassword();
       if (password === null || !activeVault(epoch)) return;
+      failure = 'שחזור נכשל: הסיסמה לא מתאימה לקובץ הגיבוי. צריך את הסיסמה של האפליקציה שבה נוצר הגיבוי.';
       candidate = await LifeVault.open(candidate, password);
     }
+    failure = 'שחזור נכשל: הקובץ נפתח, אבל התוכן שלו לא תקין.';
     await writes;
     if (!activeVault(epoch) || restoreBusy) return;
     if (!validDatabase(candidate) || !Array.isArray(candidate.tasks)) throw Error('Invalid backup');
+    failure = 'שחזור נכשל. הנתונים הקיימים לא השתנו.';
     const next = normalizeDatabase(candidate);
     if (!confirm('להחליף את כל הנתונים בגיבוי?')) return;
     restoreBusy = true;
@@ -270,7 +281,7 @@ async function restore(event) {
       vaultNav.inert = false;
     }
   } catch {
-    if (activeVault(epoch)) setVaultStatus('שחזור נכשל. בדוק את הקובץ וסיסמת הגיבוי.');
+    if (activeVault(epoch)) setVaultStatus(failure);
   }
 }
 
