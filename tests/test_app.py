@@ -365,3 +365,18 @@ def _agent_chat(self):
  self.ev("go('settings')"); self.assertIn('מה הסוכן יודע עליי',self.p.locator('#app').inner_text())
 
 QA.test_agent_chat=_agent_chat
+
+def _task_reminder(self):
+ self.ev("go('tasks');openTask()")
+ form=self.p.locator('#taskdialog form')
+ form.locator('textarea[name=text]').fill('לדבר עם רואה החשבון')
+ form.locator('input[name=nag]').check(); form.locator('input[name=nagStart]').fill('10:00')
+ form.get_by_role('button',name='שמירה').click()
+ t=self.ev("db.tasks.find(t=>t.text==='לדבר עם רואה החשבון')")
+ self.assertEqual((t['nag'],t['nagStart']),(True,'10:00'))
+ self.assertEqual(self.ev("nagList().find(n=>n.text==='לדבר עם רואה החשבון').times"),['10:00','12:00','14:00','16:00','18:00','20:00'])
+ i=self.ev("db.tasks.findIndex(t=>t.text==='לדבר עם רואה החשבון')"); self.ev(f"edit('tasks',{i})")
+ form=self.p.locator('#taskdialog form'); form.locator('input[name=nag]').uncheck(); form.get_by_role('button',name='שמירה').click()
+ self.assertEqual(self.ev("db.tasks.find(t=>t.text==='לדבר עם רואה החשבון').nag"),False)
+
+QA.test_task_reminder=_task_reminder

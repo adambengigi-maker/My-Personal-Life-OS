@@ -4,7 +4,7 @@
 
 export const AGENT_DAILY = 60, AGENT_DEVICES = 3, AGENT_TURNS = 12, AGENT_TEXT = 2000, AGENT_CONTEXT = 40000, AGENT_ACTIONS = 8;
 export const AGENT_MODELS = {chat: 'claude-haiku-5-5', plan: 'claude-sonnet-5-5'};
-export const ACTION_TYPES = ['add_task', 'add_event', 'complete_task', 'reschedule_task', 'move_flexible', 'add_note'];
+export const ACTION_TYPES = ['add_task', 'add_event', 'complete_task', 'reschedule_task', 'move_flexible', 'add_note', 'remind_task'];
 export const agentSecret = raw => /^[A-Za-z0-9_-]{32,64}$/.test(raw || '') ? raw : '';
 
 export const AGENT_SCHEMA = {
@@ -18,9 +18,10 @@ export const AGENT_SCHEMA = {
         text: {type: 'string', description: 'Task, event or note text in Hebrew. Empty when not needed.'},
         date: {type: 'string', description: 'YYYY-MM-DD or empty.'},
         time: {type: 'string', description: 'HH:MM (24h) or empty.'},
-        id: {type: 'string', description: 'Existing task id from the context, or empty.'}
+        id: {type: 'string', description: 'Existing task id from the context, or empty.'},
+        remind: {type: 'boolean', description: 'add_task only: remind until done.'}
       },
-      required: ['type', 'text', 'date', 'time', 'id'],
+      required: ['type', 'text', 'date', 'time', 'id', 'remind'],
       additionalProperties: false
     }}
   },
@@ -42,6 +43,10 @@ You can suggest actions. The app applies them by permission level, so suggest fr
 - reschedule_task: id, new date, optional time.
 - move_flexible: id of a flexible (גמיש) task planned for TODAY, and a new free time today. At most one per answer,
   only into a slot that overlaps no event or other planned task. The app does this on its own and tells the person.
+- remind_task: id of an open task and a first time (time, default 09:00). From then the person gets a phone notification
+  every two hours until 21:00, every day, until they mark the task done ("reminder until done").
+- For a NEW task the person wants to be reminded about until done, use add_task with remind=true and time = first reminder
+  (default 09:00). remind is false otherwise.
 - add_note: a short new fact about the person's lasting preferences that they clearly told you
   (for example "מעדיף להתאמן בערב"). The person approves each note.
 Never suggest anything about money, purchases or personal boundaries, and never send messages to other people.
@@ -84,9 +89,9 @@ export function agentReply(raw) {
   try { data = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; }
   if (!data || typeof data.reply !== 'string') return null;
   const actions = (Array.isArray(data.actions) ? data.actions : []).filter(a => a && ACTION_TYPES.includes(a.type))
-    .map(a => ({type: a.type, text: String(a.text || '').trim().slice(0, 300), date: String(a.date || ''), time: String(a.time || ''), id: String(a.id || '').slice(0, 64)}))
+    .map(a => ({type: a.type, text: String(a.text || '').trim().slice(0, 300), date: String(a.date || ''), time: String(a.time || ''), id: String(a.id || '').slice(0, 64), remind: a.type === 'add_task' && a.remind === true}))
     .filter(a => valid.date(a.date) && valid.time(a.time))
-    .filter(a => ['complete_task', 'reschedule_task', 'move_flexible'].includes(a.type) ? a.id : a.text)
+    .filter(a => ['complete_task', 'reschedule_task', 'move_flexible', 'remind_task'].includes(a.type) ? a.id : a.text)
     .slice(0, AGENT_ACTIONS);
   let moved = false;
   return {reply: data.reply.trim().slice(0, 3000), actions: actions.filter(a => a.type !== 'move_flexible' || (!moved && (moved = true)))};

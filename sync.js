@@ -44,7 +44,7 @@ async function enableNotifications(button) {
     const key = await step('קבלת מפתח מהשירות', fetch(HELPER_URL + '/vapid').then(r => { if (!r.ok) throw Error('השירות החזיר ' + r.status); return r.json(); }));
     const sub = await step('רישום אצל אפל', reg.pushManager.getSubscription().then(s => s || reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(key.publicKey)})), 30000);
     await step('שמירה בשירות', sendSubscription(sub));
-    db.day.push = true; save();
+    db.day.push = true; delete db.day.nagSig; save();
     syncNote = 'ההתראה בערב פעילה.';
   } catch (err) { syncNote = err.message; }
   pushBusy = false;
@@ -342,4 +342,35 @@ function inboxSettings() {
       <button type="button" class="primary" onclick="copyInboxUrl(this)">העתקת הכתובת</button> <button type="button" onclick="pullInbox(true)">בדיקה עכשיו</button> <button type="button" onclick="disableInbox()">ניתוק</button>
       <p class="muted">שמור את הכתובת רק בקיצור הדרך שלך. מי שיש לו אותה יכול לשלוח לך משימות. הטקסט נשמר בשירות העזר רק עד שהאפליקציה אוספת אותו (ולכל היותר 30 יום).</p>`
       : '<button type="button" class="primary" onclick="enableInbox()">חיבור קיצור דרך</button>'}</section>`;
+}
+
+/* Reminders until done: a task marked "להזכיר עד שאסמן בוצע" sends a notification from its first time, then every
+   two hours until 21:00, every day until the task is done. The helper keeps only the task's text, date and times,
+   and the app replaces that list whenever it changes (a done task drops out). */
+const NAG_EVERY = 120, NAG_LAST = 21 * 60;
+let nagBusy = false;
+
+function nagTimes(start) {
+  const [h, m] = String(start || '09:00').split(':').map(Number), first = h * 60 + m, times = [];
+  if (!Number.isFinite(first)) return ['09:00'];
+  for (let t = first; t <= Math.max(first, NAG_LAST); t += NAG_EVERY) times.push(String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'));
+  return times;
+}
+
+function nagList() {
+  return db.tasks.filter(t => t.nag && !t.done && t.text).slice(0, 30)
+    .map(t => ({id: String(t.id), text: String(t.text).trim().slice(0, 120), date: t.date || day(), times: nagTimes(t.nagStart)}));
+}
+
+async function nagSync() {
+  if (!helperReady() || nagBusy || !db.day?.push || typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+  const nags = nagList(), sig = JSON.stringify(nags);
+  if (sig === db.day.nagSig) return;
+  nagBusy = true;
+  try {
+    const sub = await (await pushRegistration()).pushManager.getSubscription();
+    if (!sub) return;
+    const res = await fetch(HELPER_URL + '/nag', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({endpoint: sub.endpoint, nags})});
+    if (res.ok) { db.day.nagSig = sig; save(); }
+  } catch {} finally { nagBusy = false; }
 }
