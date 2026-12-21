@@ -78,3 +78,39 @@ test('helper agent: paired devices only, daily limit, engine errors in plain wor
     delete env.ANTHROPIC_API_KEY; a.equal((await ask(secret(1))).status,503);
   }finally{globalThis.fetch=realFetch;}
 });
+
+test('reminders until done: every two hours to 21:00, done tasks drop out, agent can set one',()=>{
+  const r=setup();
+  a.deepEqual(JSON.parse(r('JSON.stringify(nagTimes("09:00"))')),['09:00','11:00','13:00','15:00','17:00','19:00','21:00']);
+  a.deepEqual(JSON.parse(r('JSON.stringify(nagTimes("20:30"))')),['20:30']);
+  a.deepEqual(JSON.parse(r('JSON.stringify(nagTimes("22:00"))')),['22:00']);
+  r(`db.tasks.push({id:'r1',text:'לדבר עם רואה החשבון',date:'2026-12-22',nag:true,nagStart:'09:00',done:false,subtasks:[]},{id:'r2',text:'בוצע',nag:true,done:true,subtasks:[]},{id:'r3',text:'רגיל',done:false,subtasks:[]})`);
+  a.deepEqual(JSON.parse(r('JSON.stringify(nagList().map(n=>[n.id,n.date,n.times.length]))')),[['r1','2026-12-22',7]]);
+  r(`db.agent.chat.push({role:'assistant',text:'x',actions:[{type:'add_task',text:'לשלם ארנונה',date:'2026-12-23',time:'10:00',id:'',remind:true,state:'pending'},{type:'remind_task',text:'',date:'',time:'',id:'r3',remind:false,state:'pending'}]})`);
+  const m=r('db.agent.chat.length-1'); r(`agentAction(${m},0,'yes');agentAction(${m},1,'yes')`);
+  const t=JSON.parse(r(`JSON.stringify(db.tasks.find(t=>t.text==='לשלם ארנונה'))`)); a.equal(t.nag,true); a.equal(t.nagStart,'10:00'); a.equal(t.time,'');
+  a.equal(r(`db.tasks.find(t=>t.id==='r3').nagStart`),'09:00');
+  a.match(r(`agentActionText({type:'remind_task',id:'r3',time:'',date:''})`),/להזכיר עד שתסמן: רגיל/);
+});
+
+test('helper reminders: list check, due times per day, kept across re-subscribe, sent once per slot',async()=>{
+  const w=await import('../worker/src/index.js'), {kv,env}=kvEnv();
+  a.equal(w.nagList([{id:'a',text:'x',date:'2026-12-22',times:['09:00']}]).length,1);
+  a.equal(w.nagList([{id:'a',text:'x',date:'22/12',times:['09:00']}]),null);
+  a.equal(w.nagList(Array.from({length:31},(_,i)=>({id:'i'+i,text:'x',date:'2026-12-22',times:['09:00']}))),null);
+  const row={tz:'Asia/Jerusalem',nags:[{id:'a',text:'x',date:'2026-12-22',times:['09:00','11:00']}],nagSent:{}};
+  a.equal(w.dueNags(row,new Date('2026-12-21T07:05:00Z')).length,0,'not before its date');
+  a.deepEqual(w.dueNags(row,new Date('2026-12-22T07:05:00Z')).map(d=>d.slot),['2026-12-22 09:00']);
+  a.equal(w.dueNags({...row,nagSent:{a:'2026-12-22 09:00'}},new Date('2026-12-22T07:10:00Z')).length,0,'one notification per slot');
+  a.deepEqual(w.dueNags(row,new Date('2026-12-25T09:01:00Z')).map(d=>d.slot),['2026-12-25 11:00'],'keeps going every day until done');
+  const post=(path,body)=>w.default.fetch(new Request('https://h'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),env);
+  const s={endpoint:'https://web.push.apple.com/y',keys:{p256dh:'k',auth:'a'}};
+  a.equal((await post('/nag',{endpoint:s.endpoint,nags:[]})).status,404);
+  await post('/subscribe',{subscription:s,eveningTime:'21:00',tz:'Asia/Jerusalem'});
+  a.equal((await post('/nag',{endpoint:s.endpoint,nags:row.nags})).status,200);
+  await post('/subscribe',{subscription:s,eveningTime:'20:00',tz:'Asia/Jerusalem'});
+  const saved=JSON.parse([...kv.values()].find(v=>v.includes('"nags"')));
+  a.equal(saved.eveningTime,'20:00'); a.equal(saved.nags.length,1,'re-subscribing keeps the reminders');
+  a.equal((await post('/nag',{endpoint:s.endpoint,nags:[]})).status,200);
+  a.equal(JSON.parse([...kv.values()].find(v=>v.includes('"nags"'))).nags.length,0);
+});

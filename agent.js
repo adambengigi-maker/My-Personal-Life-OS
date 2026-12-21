@@ -47,7 +47,7 @@ function agentContext() {
   const names = {p: 'מוגן', f: 'קבוע', g: 'גמיש'};
   for (const e of events) e.kind = names[e.kind] || e.kind;
   const tasks = db.tasks.filter(t => !t.done).slice(0, 80).map(t => ({id: t.id, text: String(t.text || '').slice(0, 200), date: t.date || '',
-    time: t.time || '', kind: names[agentKind(t)] || 'גמיש', postponed: t.postponed || 0, fromShare: !!t.inbox}));
+    time: t.time || '', kind: names[agentKind(t)] || 'גמיש', postponed: t.postponed || 0, fromShare: !!t.inbox, remindUntilDone: !!t.nag}));
   return {today, now: String(n.getHours()).padStart(2, '0') + ':' + String(n.getMinutes()).padStart(2, '0'),
     weekday: n.toLocaleDateString('he-IL', {weekday: 'long'}), name: db.profile?.name || '', events: events.slice(0, 120), tasks,
     notes: db.agent.notes.map(x => x.text)};
@@ -98,8 +98,8 @@ const agentTask = id => db.tasks.find(x => x.id === id);
 
 /* Needs-approval level: the person taps "אשר". */
 function agentApply(a) {
-  if (a.type === 'add_task') db.tasks.push({id: uid(), text: a.text, date: a.date, time: a.time, priority: 'normal', category: '', repeat: '',
-    project: '', goal: '', subtasks: [], done: false, source: 'agent'});
+  if (a.type === 'add_task') db.tasks.push({id: uid(), text: a.text, date: a.date, time: a.remind ? '' : a.time, priority: 'normal', category: '', repeat: '',
+    project: '', goal: '', subtasks: [], done: false, source: 'agent', ...(a.remind ? {nag: true, nagStart: a.time || '09:00'} : {})});
   else if (a.type === 'add_event') {
     if (!a.date) return false;
     db.events.push({id: uid(), text: a.text, date: a.date, time: a.time, repeat: '', source: 'agent'});
@@ -111,6 +111,10 @@ function agentApply(a) {
     const t = agentTask(a.id);
     if (!t || !a.date) return false;
     t.date = a.date; t.time = a.time;
+  } else if (a.type === 'remind_task') {
+    const t = agentTask(a.id);
+    if (!t || t.done) return false;
+    t.nag = true; t.nagStart = a.time || '09:00';
   } else if (a.type === 'add_note') {
     if (!db.agent.notes.some(n => n.text === a.text)) db.agent.notes.push({id: uid(), text: a.text, at: Date.now()});
   } else return false;
@@ -130,6 +134,8 @@ function agentAction(m, k, how) {
 function agentActionText(a) {
   const when = [a.date ? new Date(a.date + 'T12:00:00').toLocaleDateString('he-IL', {weekday: 'short', day: 'numeric', month: 'numeric'}) : '', a.time].filter(Boolean).join(' ');
   const name = agentTask(a.id)?.text || a.text;
+  const remind = a.remind || a.type === 'remind_task' ? ` · תזכורת מ־${a.time || '09:00'} כל שעתיים עד שתסמן` : '';
+  if (remind) return (a.type === 'remind_task' ? `להזכיר עד שתסמן: ${name}` : `משימה חדשה: ${a.text}`) + (a.date ? ` · ${new Date(a.date + 'T12:00:00').toLocaleDateString('he-IL', {weekday: 'short', day: 'numeric', month: 'numeric'})}` : '') + remind;
   return {add_task: `משימה חדשה: ${a.text}`, add_event: `אירוע חדש: ${a.text}`, complete_task: `לסמן כבוצע: ${name}`,
     reschedule_task: `להעביר: ${name}`, move_flexible: `הזזתי: ${name}`, add_note: `לזכור עליך: ${a.text}`}[a.type] + (when && a.type !== 'add_note' ? ` · ${when}` : '');
 }

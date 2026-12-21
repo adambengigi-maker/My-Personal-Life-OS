@@ -84,6 +84,26 @@ async function vapid(env) {
 
 const subKey = endpoint => hashKey('sub:', endpoint);
 
+/* Reminders until done ("nags"): the app sends the whole list for its device; null when the list is not usable. */
+export const NAG_LIMIT = 30;
+export function nagList(raw) {
+  if (!Array.isArray(raw) || raw.length > NAG_LIMIT) return null;
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/, list = [];
+  for (const n of raw) {
+    const id = String(n?.id || '').slice(0, 64), text = String(n?.text || '').trim().slice(0, 120), date = String(n?.date || '');
+    const times = Array.isArray(n?.times) ? n.times.filter(t => time.test(t)).slice(0, 16) : [];
+    if (!id || !text || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !times.length) return null;
+    list.push({id, text, date, times});
+  }
+  return list;
+}
+
+/* Which reminders are due now: started (date reached), at one of their times, and not already sent for that time today. */
+export function dueNags(row, now) {
+  const today = localDay(now, row.tz), sent = row.nagSent || {};
+  return (row.nags || []).flatMap(n => n.date > today ? [] : n.times.filter(t => dueNow(now, t, row.tz) && sent[n.id] !== today + ' ' + t).map(t => ({n, slot: today + ' ' + t})));
+}
+
 function validSubscription(s) {
   try { return s && typeof s.endpoint === 'string' && new URL(s.endpoint).protocol === 'https:' && s.endpoint.length < 1000
     && typeof s.keys?.p256dh === 'string' && typeof s.keys?.auth === 'string'; } catch { return false; }
@@ -101,8 +121,9 @@ export default {
       const body = await request.json().catch(() => null);
       if (!validSubscription(body?.subscription) || !/^\d{2}:\d{2}$/.test(body?.eveningTime || '')) return json({error: 'bad request'}, 400, origin);
       const tz = typeof body.tz === 'string' && body.tz.length < 64 ? body.tz : 'Asia/Jerusalem';
-      const s = body.subscription;
-      await env.LIFEOS.put(await subKey(s.endpoint), JSON.stringify({subscription: {endpoint: s.endpoint, keys: {p256dh: s.keys.p256dh, auth: s.keys.auth}}, eveningTime: body.eveningTime, tz, sent: ''}));
+      const s = body.subscription, name = await subKey(s.endpoint), old = (await env.LIFEOS.get(name, 'json')) || {};
+      await env.LIFEOS.put(name, JSON.stringify({subscription: {endpoint: s.endpoint, keys: {p256dh: s.keys.p256dh, auth: s.keys.auth}}, eveningTime: body.eveningTime, tz, sent: old.sent || '',
+        nags: old.nags || [], nagSent: old.nagSent || {}}));
       return json({ok: true}, 200, origin);
     }
     if (url.pathname === '/unsubscribe' && request.method === 'POST') {
@@ -121,6 +142,15 @@ export default {
       if (res.status === 404 || res.status === 410) await env.LIFEOS.delete(name);
       return json({ok: res.ok, status: res.status}, res.ok ? 200 : 502, origin);
     }
+    if (url.pathname === '/nag' && request.method === 'POST') {
+      const body = await request.json().catch(() => null), nags = nagList(body?.nags);
+      if (typeof body?.endpoint !== 'string' || !nags) return json({error: 'bad request'}, 400, origin);
+      const name = await subKey(body.endpoint), row = await env.LIFEOS.get(name, 'json');
+      if (!row) return json({error: 'unknown subscription'}, 404, origin);
+      const ids = new Set(nags.map(n => n.id)), nagSent = Object.fromEntries(Object.entries(row.nagSent || {}).filter(([id]) => ids.has(id)));
+      await env.LIFEOS.put(name, JSON.stringify({...row, nags, nagSent}));
+      return json({ok: true, count: nags.length}, 200, origin);
+    }
     if (url.pathname === '/ics' && request.method === 'GET') {
       const target = calendarUrl(url.searchParams.get('url'));
       if (!target) return json({error: 'calendar address not supported'}, 400, origin);
@@ -137,8 +167,22 @@ export default {
     const now = new Date(event.scheduledTime), keys = vapid(env);
     const list = await env.LIFEOS.list({prefix: 'sub:'});
     for (const {name} of list.keys) {
-      const row = await env.LIFEOS.get(name, 'json');
-      if (!row || !dueNow(now, row.eveningTime, row.tz) || row.sent === localDay(now, row.tz)) continue;
+      let row = await env.LIFEOS.get(name, 'json');
+      if (!row) continue;
+      const due = dueNags(row, now);
+      if (due.length) {
+        const nagSent = {...(row.nagSent || {})};
+        let gone = false;
+        for (const {n, slot} of due) {
+          const res = await sendPush(row.subscription, JSON.stringify({title: 'Life OS · תזכורת', body: n.text, url: './?screen=tasks'}), await keys, SUBJECT);
+          if (res.status === 404 || res.status === 410) { gone = true; break; }
+          if (res.ok) nagSent[n.id] = slot;
+        }
+        if (gone) { await env.LIFEOS.delete(name); continue; }
+        row = {...row, nagSent};
+        await env.LIFEOS.put(name, JSON.stringify(row));
+      }
+      if (!dueNow(now, row.eveningTime, row.tz) || row.sent === localDay(now, row.tz)) continue;
       const res = await sendPush(row.subscription, JSON.stringify({title: 'Life OS', body: 'התוכנית למחר מוכנה. דקה לעבור עליה?', url: './'}), await keys, SUBJECT);
       if (res.status === 404 || res.status === 410) await env.LIFEOS.delete(name);
       else if (res.ok) await env.LIFEOS.put(name, JSON.stringify({...row, sent: localDay(now, row.tz)}));
