@@ -30,8 +30,8 @@ test('external meetings are fixed by default',()=>{
   const r=setup();r(seed);
   a.equal(r("dayProposal('2026-12-04').find(b=>b.id==='e:train').kind"),'f');
 });
-test('a new activity type is asked once and remembered',()=>{
-  const r=setup();r(seed+"db.tasks.push({id:'new',text:'קפה עם יוסי',date:'2026-12-04',subtasks:[]})");
+test('a new routine block type is asked once and remembered',()=>{
+  const r=setup();r(seed+"db.events.push({id:'new',text:'קפה עם יוסי',date:'2026-12-04',time:'17:00',end:'18:00',kind:'block'})");
   r("approveDay('2026-12-04')");
   a.equal(r("db.day.plans['2026-12-04']"),undefined);
   a.equal(r("dayView"),'kind');
@@ -78,4 +78,55 @@ test('a task postponed three times gets a gentle question with three ways out',(
 test('older databases without day data still load',()=>{
   const r=setup();r("delete db.day;normalize()");
   a.equal(r("db.day.eveningTime"),'21:00');
+});
+test('ordinary tasks are flexible without a question',()=>{
+  const r=setup();r(seed+"db.tasks.push({id:'n2',text:'לקנות מתנה',date:'2026-12-04',subtasks:[]})");
+  a.equal(r("dayProposal('2026-12-04').find(b=>b.id==='t:n2').kind"),'g');
+  r("approveDay('2026-12-04')");
+  a.equal(r("db.day.plans['2026-12-04'].status"),'approved');
+});
+test('"I want to change" edits time, kind and takes a task off the day',()=>{
+  const r=setup();r(seed);
+  r("dayChange('2026-12-04')");
+  const h=r('myDay()');
+  a.ok(h.includes('סיימתי, מאשר'));a.ok(h.includes('לא ביום הזה'));
+  r("dayTaskTime('t:room','16:00')");
+  a.equal(r("dayProposal('2026-12-04').find(b=>b.id==='t:room').time"),'16:00');
+  r("setKind('פרויקט החדר','p')");
+  a.equal(r("dayProposal('2026-12-04').find(b=>b.id==='t:room').kind"),'p');
+  r("dayPostpone('2026-12-04','t:ins')");
+  a.equal(r("db.tasks.find(t=>t.id==='ins').date"),'2026-12-05');
+  a.equal(r("db.tasks.find(t=>t.id==='ins').postponed"),1);
+  a.equal(r("dayProposal('2026-12-04').some(b=>b.id==='t:ins')"),false);
+  r("approveDay('2026-12-04')");
+  a.equal(r("dayEdit"),'');
+  a.equal(r("db.day.plans['2026-12-04'].blocks.find(b=>b.id==='e:train').kind"),'f');
+});
+test('changing an approved plan reopens it as a proposal',()=>{
+  const r=setup('2026-12-04T07:00:00Z');r(seed);r("approveDay('2026-12-04')");
+  r("dayChange('2026-12-04')");
+  a.equal(r("db.day.plans['2026-12-04']"),undefined);
+  a.ok(r('myDay()').includes('סיימתי, מאשר'));
+});
+test('after undo, the person can send the block to a free slot',()=>{
+  const r=setup();r(seed);r("approveDay('2026-12-04')");
+  r("db.events.find(e=>e.id==='train').time='11:00';db.events.find(e=>e.id==='train').end='12:00'");
+  r("dayReconcile('2026-12-04');undoMove('2026-12-04')");
+  r("moveToFree('2026-12-04','t:room')");
+  const b=JSON.parse(r("JSON.stringify(db.day.plans['2026-12-04'].blocks.find(b=>b.id==='t:room'))"));
+  a.notEqual(b.time,'11:00');
+  a.equal(r("db.day.plans['2026-12-04'].conflict"),undefined);
+});
+test('a done task is crossed out and is not shown as now',()=>{
+  const r=setup('2026-12-04T09:10:00Z');r(seed);r("approveDay('2026-12-04')");
+  a.ok(r('myDay()').includes('<small>עכשיו</small><h2>פרויקט החדר'));
+  r("db.tasks.find(t=>t.id==='room').done=true");
+  const h=r('myDay()');
+  a.ok(!h.includes('<small>עכשיו</small><h2>פרויקט החדר'));
+  a.ok(h.includes('dayrow done'));
+});
+test('a calendar meeting stays fixed even if its name was marked otherwise',()=>{
+  const r=setup();r(seed+"db.day.kinds['הדרכה']='g'");
+  a.equal(r("dayProposal('2026-12-04').find(b=>b.id==='e:train').kind"),'f');
+  a.ok(r('daySettings()').includes('סוגי פעילות שזכרתי'));
 });
