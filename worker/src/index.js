@@ -1,7 +1,8 @@
-/* Life OS helper service: evening Web Push reminders, read-only calendar fetch and the share inbox.
+/* Life OS helper service: evening Web Push reminders, read-only calendar fetch, the share inbox and the smart agent (agent.js).
    Stores push subscriptions with their evening time, and shared texts only until the app collects them.
    Calendar content is never stored. */
 import {generateVapid, sendPush} from './push.js';
+import {agent} from './agent.js';
 
 const ORIGIN = 'https://adambengigi-maker.github.io';
 const SUBJECT = 'https://adambengigi-maker.github.io/My-Personal-Life-OS/';
@@ -94,6 +95,7 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, {headers: cors(origin)});
     const url = new URL(request.url);
     if (url.pathname.startsWith('/inbox/')) return inbox(request, env, url, origin);
+    if (url.pathname.startsWith('/agent/')) return agent(request, env, url, origin, {json, hashKey});
     if (url.pathname === '/vapid' && request.method === 'GET') return json({publicKey: (await vapid(env)).publicKey}, 200, origin);
     if (url.pathname === '/subscribe' && request.method === 'POST') {
       const body = await request.json().catch(() => null);
