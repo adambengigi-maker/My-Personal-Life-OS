@@ -241,6 +241,19 @@ def _my_day_approve(self):
  self.p.screenshot(path='/tmp/myday-home.png',full_page=True)
 QA.test_my_day_approve=_my_day_approve
 
+def _my_day_change(self):
+ self.ev("db.tasks.push({id:'t2',text:'לקנות מתנה',date:day(),subtasks:[]});save();go('home')")
+ self.p.get_by_role('button',name='רוצה לשנות').first.click(); self.flush()
+ self.assertIn('סיימתי, מאשר',self.p.locator('#app').inner_text())
+ self.p.locator('.daytimein').first.fill('18:30'); self.p.locator('.daytimein').first.dispatch_event('change'); self.flush()
+ self.assertEqual(self.ev("db.tasks.find(t=>t.id==='t2').time"),'18:30')
+ self.p.screenshot(path='/tmp/myday-change.png',full_page=True)
+ self.p.get_by_role('button',name='סיימתי, מאשר').click(); self.flush()
+ self.assertEqual(self.ev("db.day.plans[day()].status"),'approved')
+ self.assertEqual(self.ev("db.day.plans[day()].blocks.find(b=>b.id==='t:t2').kind"),'g')
+ self.assertEqual(self.errors,[])
+QA.test_my_day_change=_my_day_change
+
 def _boundary_pause(self):
  self.ev("db.boundaries.push({id:'b1',limit:300,reason:'לחסוך לטיול בקיץ'});normalize();save()")
  def add_expense(text):

@@ -1,6 +1,8 @@
 /* Life OS: "My Day" planning (evening proposal, morning approval, safe auto-move). */
 const dayKinds = {p: 'מוגן', f: 'קבוע', g: 'גמיש'};
-let dayView = '', dayAsk = null;
+let dayView = '', dayAsk = null, dayEdit = '';
+/* Ordinary tasks start as flexible without a question; the tag can be tapped to change it. */
+const TASK_KIND = 'g';
 
 function dayNormalize() {
   const d = db.day && typeof db.day === 'object' && !Array.isArray(db.day) ? db.day : {};
@@ -31,13 +33,13 @@ function dayProposal(date) {
   const blocks = eventsOn(date).filter(x => x.time).map(x => ({
     id: 'e:' + (x.id || x.i) , text: x.text, time: x.time,
     end: x.end || dayTime(Math.min(dayMin(x.time) + 60, 24 * 60 - 1)),
-    kind: x.kind === 'block' ? kindOf(x.text) : 'f', src: 'event'
+    kind: x.kind === 'block' ? kindOf(x.text) : 'f', src: 'event', ext: x.kind !== 'block'
   }));
   const open = db.tasks.filter(t => !t.done && t.date && t.date <= date);
   const start = date === day() ? Math.max(8 * 60, nowMin()) : 8 * 60;
   for (const t of open) {
     const length = 60;
-    const kind = kindOf(t.text, '');
+    const kind = kindOf(t.text, TASK_KIND);
     const at = t.time && /^\d{2}:\d{2}$/.test(t.time) ? dayMin(t.time) : freeSlot(blocks, length, start);
     blocks.push({id: 't:' + t.id, text: t.text, time: at < 0 ? '' : dayTime(at),
       end: at < 0 ? '' : dayTime(at + length), kind, src: 'task', carried: t.date < date,
@@ -57,12 +59,16 @@ function approveDay(date) {
     if (t) { t.date = date; t.postponed = (t.postponed || 0) + 1; }
   }
   db.day.plans[date] = {status: 'approved', at: Date.now(), sig: daySig(date), blocks: dayProposal(date)};
-  dayView = ''; save(); render();
+  dayView = ''; dayEdit = ''; save(); render();
+  if (date !== day() && typeof setVaultStatus === 'function') setVaultStatus('התוכנית למחר אושרה. בבוקר תראה רק מה שהשתנה.');
 }
 
 function setKind(text, kind) {
   if (!dayKinds[kind]) return;
   db.day.kinds[dayKey(text)] = kind;
+  // Keep approved plans in step, except calendar meetings, which always stay fixed.
+  for (const plan of Object.values(db.day.plans)) for (const b of plan.blocks || [])
+    if (dayKey(b.text) === dayKey(text) && !b.ext) b.kind = kind;
   save(); render();
 }
 
@@ -106,6 +112,39 @@ function moveTomorrow(date, id) {
   save(); render();
 }
 
+const dayTask = id => db.tasks.find(x => 't:' + x.id === id);
+
+/* "I want to change": open the plan for editing. An approved plan goes back to a proposal. */
+function dayChange(date) {
+  if (db.day.plans[date]) { delete db.day.plans[date]; save(); }
+  dayEdit = date; render();
+}
+
+function dayTaskTime(id, value) {
+  const t = dayTask(id);
+  if (!t || (value && !/^\d{2}:\d{2}$/.test(value))) return;
+  t.time = value || ''; save(); render();
+}
+
+/* The person moves a task off this day: it goes to the next day and counts as a postponement. */
+function dayPostpone(date, id) {
+  const t = dayTask(id);
+  if (!t) return;
+  t.date = plusDays(date, 1); t.postponed = (t.postponed || 0) + 1; save(); render();
+}
+
+/* After a conflict (or an undo), the person can send the block to the first free slot that day. */
+function moveToFree(date, id) {
+  const plan = db.day.plans[date], b = plan?.blocks.find(x => x.id === id);
+  if (!b || !b.time) return;
+  const length = dayMin(b.end) - dayMin(b.time);
+  const at = freeSlot(plan.blocks, length, date === day() ? Math.max(8 * 60, nowMin()) : 8 * 60, b);
+  if (at < 0) { if (typeof setVaultStatus === 'function') setVaultStatus('לא מצאתי חלון פנוי היום. אפשר להעביר למחר.'); return; }
+  b.time = dayTime(at); b.end = dayTime(at + length);
+  plan.blocks.sort((a, z) => (a.time || '99').localeCompare(z.time || '99'));
+  delete plan.conflict; save(); render();
+}
+
 function stuckAnswer(id, how) {
   const t = db.tasks.find(x => x.id === id);
   if (!t) return;
@@ -120,11 +159,30 @@ function stuckAnswer(id, how) {
   save(); render();
 }
 
-function dayRows(blocks) {
-  return blocks.map(b => `<div class="line dayrow"><span class="daytime">${esc(b.time || '—')}</span>
-    <span>${esc(b.text)}${b.carried ? '<small>מאתמול</small>' : ''}</span>
-    ${b.kind ? `<span class="daytag day-${b.kind}">${dayKinds[b.kind]}</span>` : '<span class="daytag">?</span>'}</div>`).join('')
-    || '<p class="muted">אין כלום בתוכנית. יום פתוח.</p>';
+const dayDone = b => b.src === 'task' && !!dayTask(b.id)?.done;
+
+function dayRows(blocks, edit = '') {
+  return blocks.map(b => {
+    const task = b.src === 'task', kind = b.kind ? `<span class="daytag day-${b.kind}">${dayKinds[b.kind]}</span>` : '<span class="daytag">?</span>';
+    if (!edit) return `<div class="line dayrow${dayDone(b) ? ' done' : ''}"><span class="daytime">${esc(b.time || '—')}</span>
+      <span>${esc(b.text)}${b.carried ? '<small>לא הספקת, עבר לכאן</small>' : ''}</span>${kind}</div>`;
+    const pick = b.ext ? kind : `<select class="daykind" aria-label="סוג" data-text="${esc(b.text)}" onchange="setKind(this.dataset.text,this.value)">
+      ${b.kind ? '' : '<option value="">?</option>'}${Object.entries(dayKinds).map(([k, v]) => `<option value="${k}"${k === b.kind ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
+    return `<div class="dayedit"><div class="line dayrow">${task
+      ? `<input class="daytimein" type="time" aria-label="שעה" value="${esc(dayTask(b.id)?.time || '')}" onchange="dayTaskTime('${esc(b.id)}',this.value)">`
+      : `<span class="daytime">${esc(b.time || '—')}</span>`}
+      <span>${esc(b.text)}${b.ext ? '<small>מהיומן</small>' : ''}</span>${pick}</div>
+      ${task ? `<button type="button" onclick="dayPostpone('${esc(edit)}','${esc(b.id)}')">לא ביום הזה</button>` : ''}</div>`;
+  }).join('') || '<p class="muted">אין כלום בתוכנית. יום פתוח.</p>';
+}
+
+/* One proposal card (tonight for tomorrow, or this morning for today), with its edit mode. */
+function dayProposalCard(date, title, note) {
+  const blocks = dayProposal(date), edit = dayEdit === date;
+  return `<section class="daycard dayhero"><h2>${title}</h2>${note}${kindQuestion(blocks)}
+    ${edit ? '<p class="muted">אפשר לשנות שעה, סוג, או להוציא משימה מהיום. פגישות מהיומן משנים ביומן עצמו.</p>' : ''}${dayRows(blocks, edit ? date : '')}
+    <div class="toolbar"><button class="primary" onclick="approveDay('${date}')">${edit ? 'סיימתי, מאשר' : 'מאשר'}</button>
+    ${edit ? `<button onclick="dayEdit='';render()">ביטול</button>` : `<button onclick="dayChange('${date}')">רוצה לשנות</button>`}</div></section>`;
 }
 
 function kindQuestion(blocks) {
@@ -149,26 +207,20 @@ function myDay() {
   let h = stuckQuestion();
   const evening = nowMin() >= dayMin(db.day.eveningTime);
   if (evening && db.day.plans[next]?.status !== 'approved') {
-    const blocks = dayProposal(next);
-    h += `<section class="daycard dayhero"><h2>התוכנית למחר מוכנה</h2>${kindQuestion(blocks)}${dayRows(blocks)}
-      <div class="toolbar"><button class="primary" onclick="approveDay('${next}')">מאשר</button>
-      <button onclick="go('events')">רוצה לשנות</button></div></section>`;
+    h += dayProposalCard(next, 'התוכנית למחר מוכנה', '');
   }
   if (!plan || plan.status !== 'approved') {
-    const blocks = dayProposal(today);
-    h += `<section class="daycard dayhero"><h2>התוכנית להיום</h2><p class="muted">עוד לא אישרת אותה.</p>${kindQuestion(blocks)}${dayRows(blocks)}
-      <div class="toolbar"><button class="primary" onclick="approveDay('${today}')">מאשר</button>
-      <button onclick="go('events')">רוצה לשנות</button></div></section>`;
-    return h;
+    return h + dayProposalCard(today, 'התוכנית להיום', '<p class="muted">עוד לא אישרת אותה.</p>');
   }
   dayReconcile(today);
   const m = plan.moved, c = plan.conflict && plan.blocks.find(b => b.id === plan.conflict);
-  const nowB = plan.blocks.find(b => b.time && dayMin(b.time) <= nowMin() && nowMin() < dayMin(b.end));
-  const nextB = plan.blocks.find(b => b.time && dayMin(b.time) > nowMin());
+  const live = plan.blocks.filter(b => b.time && !dayDone(b));
+  const nowB = live.find(b => dayMin(b.time) <= nowMin() && nowMin() < dayMin(b.end));
+  const nextB = live.find(b => dayMin(b.time) > nowMin());
   h += `<section class="daycard dayhero">${m ? `<div class="daytoast"><span>הזזתי את "${esc(m.text)}" מ־${esc(m.from)} ל־${esc(m.to)}, לחלון פנוי. שום דבר אחר לא זז.</span><button onclick="undoMove('${today}')">בטל</button></div>` : ''}
-    ${c ? `<div class="daytoast"><span>"${esc(c.text)}" מתנגש עם היומן. מה לעשות?</span><button onclick="moveTomorrow('${today}','${esc(c.id)}')">למחר</button></div>` : ''}
+    ${c ? `<div class="daytoast"><span>"${esc(c.text)}" מתנגש עם היומן. מה לעשות?</span><button onclick="moveToFree('${today}','${esc(c.id)}')">לחלון פנוי</button><button onclick="moveTomorrow('${today}','${esc(c.id)}')">למחר</button></div>` : ''}
     <small>עכשיו</small><h2>${esc(nowB?.text || 'זמן פנוי')}</h2>${nextB ? `<small>אחר כך: ${esc(nextB.text)}, ${esc(nextB.time)}</small>` : ''}
-    <details><summary>כל התוכנית</summary>${dayRows(plan.blocks)}</details></section>`;
+    <details><summary>כל התוכנית</summary>${dayRows(plan.blocks)}<button type="button" onclick="dayChange('${today}')">רוצה לשנות</button></details></section>`;
   return h;
 }
 
@@ -176,7 +228,10 @@ function daySettings() {
   dayNormalize();
   return `<section><h2>היום שלי</h2><label for="day-evening">שעת התוכנית למחר</label>
     <input id="day-evening" type="time" value="${esc(db.day.eveningTime)}" onchange="if(/^\\d{2}:\\d{2}$/.test(this.value)){db.day.eveningTime=this.value;save();if(typeof pushRefresh==='function')pushRefresh()}">
-    <p class="muted">בשעה הזו תופיע במסך הבית ההצעה למחר.</p></section>`;
+    <p class="muted">בשעה הזו תופיע במסך הבית ההצעה למחר.</p>
+    <h3>סוגי פעילות שזכרתי</h3>${Object.entries(db.day.kinds).map(([text, k]) => `<div class="line dayrow"><span>${esc(text)}</span>
+      <select class="daykind" aria-label="סוג" data-text="${esc(text)}" onchange="setKind(this.dataset.text,this.value)">${Object.entries(dayKinds).map(([v, n]) => `<option value="${v}"${v === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>`).join('')
+      || '<p class="muted">עוד לא סימנת סוגים. פגישות מהיומן תמיד קבועות, ומשימות רגילות גמישות.</p>'}</section>`;
 }
 
 document.head?.insertAdjacentHTML('beforeend', `<style>
@@ -186,4 +241,6 @@ document.head?.insertAdjacentHTML('beforeend', `<style>
 .day-p{background:#c2456b;color:#fff}.day-f{background:#b7791f;color:#fff}.day-g{background:#2a8f86;color:#fff}
 .daytoast{display:flex;gap:10px;align-items:center;background:var(--ink);color:var(--bg);border-radius:14px;padding:10px 12px;margin-bottom:10px}
 .daytoast span{flex:1}.daytoast button{min-height:44px}.daycol{display:grid;gap:8px}
+.dayedit{border-bottom:1px solid var(--line);padding-bottom:8px}.dayedit .line{border:0}.daytimein{width:118px!important;flex:none;margin:0}
+.daykind{width:auto!important;flex:none;margin:0;padding:6px 10px}.dayrow.done span:not(.daytag){text-decoration:line-through;color:var(--muted)}
 </style>`);
