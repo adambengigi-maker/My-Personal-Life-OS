@@ -311,3 +311,24 @@ def _glass_navigation(self):
  # The new font and icon are part of the cached app shell, so they work offline.
  self.assertEqual(self.ev("document.querySelector('link[rel=apple-touch-icon]').getAttribute('href')"),'lifeos-icon-070-180.png')
 QA.test_glass_navigation=_glass_navigation
+
+def _share_inbox(self):
+ # A text shared from WhatsApp through the iPhone Shortcut arrives on the home screen as a new task.
+ # The helper service is stubbed inside the page (see _notification_steps).
+ self.ev("""window.helperCalls=[];window.inboxItems=[{id:'w1',text:'ארוחה עם דנה ביום שלישי ב־20:00',at:Date.now()}];const realFetch=window.fetch;
+  window.fetch=(u,o)=>{u=String(u);if(!u.startsWith(HELPER_URL))return realFetch(u,o);helperCalls.push((o?.method||'GET')+' '+u.slice(HELPER_URL.length).replace(/inbox\\/[^/]+/,'inbox/S'));
+   if(u.endsWith('/done')){const ids=JSON.parse(o.body).ids;inboxItems=inboxItems.filter(x=>!ids.includes(x.id));}
+   return Promise.resolve(new Response(JSON.stringify({items:inboxItems,ok:true}),{status:200}))};go('settings')""")
+ self.p.get_by_role('button',name='חיבור קיצור דרך').click()
+ self.assertRegex(self.p.locator('#inbox-url').input_value(),r'^https://.+/inbox/[A-Za-z0-9_-]{32}$')
+ self.p.get_by_role('button',name='בדיקה עכשיו').click()
+ self.p.wait_for_function("helperCalls.includes('POST /inbox/S/done')")
+ self.flush(); self.ev("go('home')")
+ card=self.p.locator('section.inbox')
+ self.assertIn('ארוחה עם דנה',card.inner_text())
+ self.assertEqual(self.ev("db.tasks.filter(t=>t.inboxId==='w1').length"),1)
+ self.assertEqual(self.ev('inboxItems.length'),0)
+ card.get_by_role('button',name='בלי תאריך').click()
+ self.assertEqual(self.p.locator('section.inbox').count(),0)
+ self.flush()
+QA.test_share_inbox=_share_inbox

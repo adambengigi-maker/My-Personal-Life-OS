@@ -3,7 +3,7 @@ const {test}=require('node:test'), a=require('node:assert/strict'), fs=require('
 const html=fs.readFileSync('index.html','utf8'), code=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 function setup(){
   const store=new Map([['lifeos01',fs.readFileSync('fixtures/baseline.json','utf8')]]);
-  const ctx=vm.createContext({Date,URL,URLSearchParams,Intl,location:{protocol:'http:',href:'http://localhost/',search:''},window:{addEventListener(){},scrollTo(){}},document:{addEventListener(){},querySelector(){return {}},getElementById(){return null},documentElement:{dataset:{}}},localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},console,alert(){},confirm:()=>true});
+  const ctx=vm.createContext({Date,URL,URLSearchParams,Intl,crypto,btoa,location:{protocol:'http:',href:'http://localhost/',search:''},window:{addEventListener(){},scrollTo(){}},document:{addEventListener(){},querySelector(){return {}},getElementById(){return null},documentElement:{dataset:{}}},localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},console,alert(){},confirm:()=>true});
   for(const f of ['finance-061.js','myday.js','boundaries.js','sync.js'])vm.runInContext(fs.readFileSync(f,'utf8'),ctx);
   vm.runInContext(code.replace(/if\(new URLSearchParams\(location.search\)[\s\S]*$/,''),ctx);
   vm.runInContext("db=JSON.parse(localStorage.getItem('lifeos01'));for(const k in modules)db[k]??=[];normalize();render=()=>{};save=()=>{};persist=()=>{};",ctx);
@@ -89,4 +89,43 @@ test('helper: test notification needs a saved device and waits a minute between 
   const key=[...kv.keys()].find(k=>k.startsWith('sub:'));
   kv.set(key,JSON.stringify({...JSON.parse(kv.get(key)),tested:Date.now()}));
   a.equal((await post('/test',{endpoint:s.endpoint})).status,429);
+});
+test('share inbox: Shortcut text is kept until the app collects it',async()=>{
+  const w=(await import('../worker/src/index.js')).default, kv=new Map();
+  const env={LIFEOS:{get:async(k,t)=>kv.has(k)?(t==='json'?JSON.parse(kv.get(k)):kv.get(k)):null,put:async(k,v)=>kv.set(k,v),delete:async k=>kv.delete(k)}};
+  const secret='abcdefghijklmnopqrstuvwxyz012345_-AB';
+  const req=(path,init={})=>w.fetch(new Request('https://h'+path,init),env);
+  a.equal((await req('/inbox/short',{method:'POST',body:'x'})).status,404);
+  let r=await req('/inbox/'+secret,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:'ארוחה עם דנה ביום שלישי ב־20:00'})});
+  a.equal(r.status,200); a.match(await r.text(),/נשלח/);
+  a.equal((await req('/inbox/'+secret,{method:'POST',headers:{'Content-Type':'text/plain'},body:'  לקנות מתנה לאמא\r\n'})).status,200);
+  a.equal((await req('/inbox/'+secret,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'text=%D7%98%D7%A1%D7%98'})).status,200);
+  a.equal((await req('/inbox/'+secret,{method:'POST',body:'   '})).status,400);
+  a.ok([...kv.keys()].every(k=>!k.includes(secret)),'the secret itself is never a storage key');
+  const items=(await (await req('/inbox/'+secret)).json()).items;
+  a.deepEqual(items.map(x=>x.text),['ארוחה עם דנה ביום שלישי ב־20:00','לקנות מתנה לאמא','טסט']);
+  await req('/inbox/'+secret+'/done',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:[items[0].id,items[1].id]})});
+  a.deepEqual((await (await req('/inbox/'+secret)).json()).items.map(x=>x.text),['טסט']);
+  await req('/inbox/'+secret+'/done',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:[items[2].id]})});
+  a.equal(kv.size,0,'an empty inbox leaves nothing stored');
+  for(let i=0;i<50;i++)await req('/inbox/'+secret,{method:'POST',body:'פריט '+i});
+  a.equal((await req('/inbox/'+secret,{method:'POST',body:'עוד אחד'})).status,429);
+});
+test('share inbox: collected texts become undated tasks once, shown on the home card',()=>{
+  const r=setup();
+  a.doesNotMatch(r('inboxSettings()'),/inbox-url/);
+  r("enableInbox()");
+  a.match(r('db.day.inbox.secret'),/^[A-Za-z0-9_-]{32}$/);
+  a.match(r('inboxSettings()'),/\/inbox\//);
+  const items=JSON.stringify([{id:'i1',text:'קפה עם יוסי מחר ב־9',at:Date.now()},{id:'i2',text:'',at:1}]);
+  a.equal(r(`addInboxItems(${items})`),1);
+  a.equal(r(`addInboxItems(${items})`),0,'the same item is never added twice');
+  const t=JSON.parse(r("JSON.stringify(db.tasks.find(t=>t.inboxId==='i1'))"));
+  a.equal(t.date,''); a.equal(t.inbox,true); a.equal(t.done,false);
+  r('pullInbox=()=>{}');
+  a.match(r('inboxCard()'),/הגיע מהשיתוף[\s\S]*קפה עם יוסי/);
+  a.doesNotMatch(r("taskList('today')"),/קפה עם יוסי/,'not shown twice on the home screen');
+  r(`settleInbox(${JSON.stringify(t.id)})`);
+  a.equal(r('inboxCard()'),'');
+  a.match(r("taskList('today')"),/קפה עם יוסי/);
 });

@@ -7,6 +7,7 @@ function syncNormalize() {
   if (!Array.isArray(db.day.calendars)) db.day.calendars = [];
   db.day.calendars = db.day.calendars.filter(c => c && typeof c.url === 'string');
   for (const c of db.day.calendars) { if (!c.id) c.id = uid(); c.name = String(c.name || 'יומן'); }
+  if (!db.day.inbox || typeof db.day.inbox !== 'object' || !/^[A-Za-z0-9_-]{32,64}$/.test(db.day.inbox.secret || '')) db.day.inbox = {secret: ''};
 }
 
 const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
@@ -258,4 +259,87 @@ function syncSettings() {
     <button class="primary">חיבור יומן</button></form>
     <button type="button" onclick="syncCalendars(true)">סנכרון עכשיו</button>
     <p class="muted">היומן מחובר לקריאה בלבד. השינויים שתעשה ביומן המקורי יופיעו כאן תוך כחצי שעה.</p></section>`;
+}
+
+/* Share inbox: an iPhone Shortcut in the share sheet ("ל־Life OS") sends text, for example a plan from WhatsApp,
+   to the helper. The app collects it here and adds each text as a task without a date, marked as new. */
+let inboxBusy = false, inboxAt = 0, inboxNote = '';
+const inboxUrl = () => HELPER_URL + '/inbox/' + db.day.inbox.secret;
+
+function enableInbox() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  db.day.inbox = {secret: btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')};
+  inboxNote = ''; save(); render();
+}
+
+function disableInbox() {
+  if (!confirm('לנתק את קיצור הדרך? הקיצור באייפון יפסיק לעבוד עד שתחבר אותו מחדש.')) return;
+  db.day.inbox = {secret: ''}; inboxNote = ''; save(); render();
+}
+
+async function copyInboxUrl(button) {
+  try { await navigator.clipboard.writeText(inboxUrl()); if (button) button.textContent = 'הועתק ✓'; }
+  catch { prompt('העתק את הכתובת:', inboxUrl()); }
+}
+
+/* Turn collected items into tasks. An item already added (same id) is not added twice. */
+function addInboxItems(items) {
+  let added = 0;
+  for (const x of items) {
+    const text = String(x?.text || '').trim().slice(0, 2000);
+    if (!x?.id || !text || db.tasks.some(t => t.inboxId === x.id)) continue;
+    db.tasks.push({id: uid(), text, date: '', priority: 'normal', category: '', repeat: '', project: '', goal: '',
+      subtasks: [], done: false, inbox: true, inboxId: String(x.id), source: 'share', sharedAt: Number(x.at) || Date.now()});
+    added++;
+  }
+  return added;
+}
+
+async function pullInbox(force) {
+  if (!helperReady() || inboxBusy || !db.day?.inbox?.secret) return;
+  if (!force && Date.now() - inboxAt < 60 * 1000) return;
+  inboxBusy = true; inboxAt = Date.now();
+  const current = typeof vaultEpoch === 'undefined' ? 0 : vaultEpoch, secret = db.day.inbox.secret;
+  try {
+    const res = await fetch(inboxUrl(), {cache: 'no-store'});
+    if (!res.ok) return;
+    const items = (await res.json()).items || [];
+    if (!items.length || (typeof activeVault === 'function' && !activeVault(current)) || db.day.inbox.secret !== secret) return;
+    const added = addInboxItems(items);
+    save();
+    // Remove from the helper only what is now saved in the app.
+    await fetch(HELPER_URL + '/inbox/' + secret + '/done', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids: items.map(x => x.id)})});
+    if (added) { inboxNote = added === 1 ? 'הגיעה משימה חדשה מהשיתוף.' : `הגיעו ${added} משימות חדשות מהשיתוף.`; render(); }
+  } catch {} finally { inboxBusy = false; }
+}
+
+// Coming back from WhatsApp after sharing: collect right away.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && typeof vaultActive !== 'undefined' && vaultActive) pullInbox(true); });
+
+function settleInbox(id) {
+  const t = db.tasks.find(x => x.id === id);
+  if (t) { t.inbox = false; save(); render(); }
+}
+
+/* Home card: what arrived from the share sheet and still waits for a date or a decision. */
+function inboxCard() {
+  if (!helperReady()) return '';
+  pullInbox();
+  const rows = db.tasks.map((t, i) => ({t, i})).filter(({t}) => t.inbox && !t.done && !t.date);
+  if (!rows.length) return '';
+  return `<section class="inbox"><h2>הגיע מהשיתוף</h2>${inboxNote ? `<p class="muted">${esc(inboxNote)}</p>` : ''}
+    ${rows.map(({t, i}) => `<div class="line"><span>${esc(t.text)}<small>${new Date(t.sharedAt || Date.now()).toLocaleString('he-IL', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'})}</small></span>
+      <button type="button" onclick="edit('tasks',${i})">קבע תאריך</button> <button type="button" onclick="settleInbox('${esc(t.id)}')">בלי תאריך</button></div>`).join('')}</section>`;
+}
+
+function inboxSettings() {
+  if (!helperReady()) return '';
+  syncNormalize();
+  const on = !!db.day.inbox.secret;
+  return `<section><h2>שליחה מוואטסאפ</h2>
+    <p>${on ? 'קיצור הדרך מחובר. כל טקסט שתשתף אליו יופיע כאן כמשימה חדשה.' : 'שתף הודעה מוואטסאפ (או מכל אפליקציה) ישר ל־Life OS, דרך קיצור דרך באייפון.'}</p>
+    ${on ? `<label for="inbox-url">הכתובת של קיצור הדרך</label><input id="inbox-url" readonly value="${esc(inboxUrl())}" onclick="this.select()">
+      <button type="button" class="primary" onclick="copyInboxUrl(this)">העתקת הכתובת</button> <button type="button" onclick="pullInbox(true)">בדיקה עכשיו</button> <button type="button" onclick="disableInbox()">ניתוק</button>
+      <p class="muted">שמור את הכתובת רק בקיצור הדרך שלך. מי שיש לו אותה יכול לשלוח לך משימות. הטקסט נשמר בשירות העזר רק עד שהאפליקציה אוספת אותו (ולכל היותר 30 יום).</p>`
+      : '<button type="button" class="primary" onclick="enableInbox()">חיבור קיצור דרך</button>'}</section>`;
 }
