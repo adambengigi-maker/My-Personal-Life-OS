@@ -1,5 +1,6 @@
-/* Life OS helper service: evening Web Push reminders and read-only calendar fetch.
-   Stores only push subscriptions with their evening time. Calendar content is never stored. */
+/* Life OS helper service: evening Web Push reminders, read-only calendar fetch and the share inbox.
+   Stores push subscriptions with their evening time, and shared texts only until the app collects them.
+   Calendar content is never stored. */
 import {generateVapid, sendPush} from './push.js';
 
 const ORIGIN = 'https://adambengigi-maker.github.io';
@@ -32,16 +33,55 @@ export function localDay(now, tz) {
   try { return new Intl.DateTimeFormat('en-CA', {timeZone: tz}).format(now); } catch { return now.toISOString().slice(0, 10); }
 }
 
+/* Share inbox: an iPhone Shortcut posts shared text (for example from WhatsApp) to /inbox/<secret>,
+   and the app collects it. The secret is made on the phone; only its hash is used as the storage key. */
+export const INBOX_LIMIT = 50, INBOX_TEXT = 2000, INBOX_DAYS = 30;
+export const inboxSecret = raw => /^[A-Za-z0-9_-]{32,64}$/.test(raw || '') ? raw : '';
+
+async function hashKey(prefix, value) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return prefix + [...new Uint8Array(h)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* The Shortcut may send JSON {"text": ...}, a form field "text", or the plain text itself. */
+export async function sharedText(request) {
+  const type = request.headers.get('Content-Type') || '';
+  let raw = await request.text().catch(() => '');
+  if (/json/i.test(type) || /^\s*\{/.test(raw)) {
+    try { const b = JSON.parse(raw); raw = Array.isArray(b?.text) ? b.text.join('\n') : b?.text ?? ''; } catch {}
+  } else if (/form-urlencoded/i.test(type)) raw = new URLSearchParams(raw).get('text') || '';
+  return String(raw).replace(/\r\n?/g, '\n').trim().slice(0, INBOX_TEXT);
+}
+
+async function inbox(request, env, url, origin) {
+  const [, , secret, action] = url.pathname.split('/');
+  if (!inboxSecret(secret)) return json({error: 'unknown inbox'}, 404, origin);
+  const key = await hashKey('in:', secret), items = (await env.LIFEOS.get(key, 'json')) || [];
+  const store = list => list.length ? env.LIFEOS.put(key, JSON.stringify(list), {expirationTtl: INBOX_DAYS * 86400}) : env.LIFEOS.delete(key);
+  if (!action && request.method === 'POST') {
+    const text = await sharedText(request);
+    if (!text) return new Response('לא התקבל טקסט. נסה לשתף שוב.', {status: 400, headers: {'Content-Type': 'text/plain; charset=utf-8'}});
+    if (items.length >= INBOX_LIMIT) return new Response('תיבת Life OS מלאה. פתח את האפליקציה ונסה שוב.', {status: 429, headers: {'Content-Type': 'text/plain; charset=utf-8'}});
+    items.push({id: crypto.randomUUID(), text, at: Date.now()});
+    await store(items);
+    return new Response('נשלח ל־Life OS ✓', {headers: {'Content-Type': 'text/plain; charset=utf-8'}});
+  }
+  if (!action && request.method === 'GET') return json({items}, 200, origin);
+  if (action === 'done' && request.method === 'POST') {
+    const body = await request.json().catch(() => null), done = new Set(Array.isArray(body?.ids) ? body.ids : []);
+    await store(items.filter(x => !done.has(x.id)));
+    return json({ok: true}, 200, origin);
+  }
+  return json({error: 'not found'}, 404, origin);
+}
+
 async function vapid(env) {
   let v = await env.LIFEOS.get('vapid', 'json');
   if (!v) { v = await generateVapid(); await env.LIFEOS.put('vapid', JSON.stringify(v)); }
   return v;
 }
 
-async function subKey(endpoint) {
-  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
-  return 'sub:' + [...new Uint8Array(h)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
-}
+const subKey = endpoint => hashKey('sub:', endpoint);
 
 function validSubscription(s) {
   try { return s && typeof s.endpoint === 'string' && new URL(s.endpoint).protocol === 'https:' && s.endpoint.length < 1000
@@ -53,6 +93,7 @@ export default {
     const origin = request.headers.get('Origin');
     if (request.method === 'OPTIONS') return new Response(null, {headers: cors(origin)});
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/inbox/')) return inbox(request, env, url, origin);
     if (url.pathname === '/vapid' && request.method === 'GET') return json({publicKey: (await vapid(env)).publicKey}, 200, origin);
     if (url.pathname === '/subscribe' && request.method === 'POST') {
       const body = await request.json().catch(() => null);
