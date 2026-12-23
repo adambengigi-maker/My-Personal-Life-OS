@@ -54,6 +54,11 @@ Everything except move_flexible waits for the person's approval, so in the reply
 Resolve relative dates ("מחר", "ביום חמישי") against CONTEXT.today. Dates are YYYY-MM-DD, times HH:MM.
 When asked to plan the day, order the day around fixed and protected items, put flexible tasks into free windows,
 and suggest reschedule_task or move_flexible actions only where something really changes.
+When MESSAGE is "EVENING_PLAN <date>", the person is about to approve their plan for that date in the evening. Plan that date:
+return one reschedule_task (date = that date, time = start) for each open task that is due that date or overdue and has no
+time of its own, placed in free windows between fixed and protected items, using NOTES (for example training in the evening).
+Leave a task out only if it clearly does not fit; say so in the reply. No other action types. The reply is two or three
+short Hebrew sentences that explain the shape of the day (what is fixed, where the flexible tasks went).
 Keep the reply under about 120 words unless the person asks for more.`;
 
 const valid = {

@@ -160,6 +160,44 @@ function agentScreen() {
       : '<p class="muted">הסוכן צריך את שירות העזר, שעוד לא מחובר.</p>'}</section>`;
 }
 
+/* Evening plan: when the evening card shows (for example after the evening notification), the agent orders tomorrow
+   once, on the phone's own data, like any question. Its times fill tasks that have no time of their own;
+   the person then approves or changes the plan as before. Nothing is prepared in the background. */
+let agentPlanBusy = '', agentPlanError = '';
+async function agentEveningPlan(date, again) {
+  agentNormalize();
+  if (typeof HELPER_URL === 'undefined' || !HELPER_URL || agentPlanBusy) return;
+  if (!again && (db.day.agentPlans[date] || agentPlanError === date)) return;
+  agentPlanBusy = date;
+  if (again) render();
+  const current = typeof vaultEpoch === 'undefined' ? 0 : vaultEpoch;
+  let data = null, failure = '';
+  try {
+    const res = await fetch(HELPER_URL + '/agent/' + agentSecret(), {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: 'plan', context: agentContext(), messages: [{role: 'user', text: 'EVENING_PLAN ' + date}]})});
+    data = await res.json().catch(() => null);
+    if (!res.ok || !data || typeof data.reply !== 'string') failure = data?.error || 'engine';
+  } catch { failure = 'network'; }
+  agentPlanBusy = '';
+  if (typeof activeVault === 'function' && !activeVault(current)) return;
+  if (failure) { agentPlanError = date; agentPlanReason = AGENT_ERRORS[failure] || AGENT_ERRORS.engine; render(); return; }
+  agentPlanError = '';
+  const open = new Set(db.tasks.filter(t => !t.done).map(t => t.id)), times = {};
+  for (const a of data.actions || []) if (a.type === 'reschedule_task' && a.date === date && /^\d{2}:\d{2}$/.test(a.time) && open.has(a.id)) times[a.id] = a.time;
+  db.day.agentPlans[date] = {summary: data.reply.slice(0, 600), times, at: Date.now()};
+  if (db.day.plans[date]?.status !== 'approved') delete db.day.plans[date];
+  save(); render();
+}
+let agentPlanReason = '';
+
+function agentPlanNote(date) {
+  const p = db.day.agentPlans?.[date];
+  if (agentPlanBusy === date) return '<p class="muted" role="status">הסוכן מסדר את מחר לפי היומן, המשימות וההעדפות שלך…</p>';
+  if (agentPlanError === date) return `<p class="muted">הסוכן לא הצליח לסדר הפעם. ${esc(agentPlanReason)} בינתיים זו הצעה רגילה.</p><button type="button" onclick="agentEveningPlan('${date}',true)">לנסות שוב עם הסוכן</button>`;
+  if (!p) return '';
+  return `<p class="agent-plan"><b>הסוכן:</b> ${esc(p.summary)}</p><button type="button" onclick="agentEveningPlan('${date}',true)">לסדר מחדש</button>`;
+}
+
 function agentForgetChat() { db.agent.chat = []; agentError = ''; save(); render(); }
 function agentRemoveNote(id) { db.agent.notes = db.agent.notes.filter(n => n.id !== id); save(); render(); }
 function agentAddNote(event) {

@@ -9,6 +9,8 @@ function dayNormalize() {
   if (!/^\d{2}:\d{2}$/.test(d.eveningTime || '')) d.eveningTime = '21:00';
   if (!d.kinds || typeof d.kinds !== 'object') d.kinds = {};
   if (!d.plans || typeof d.plans !== 'object') d.plans = {};
+  if (!d.agentPlans || typeof d.agentPlans !== 'object' || Array.isArray(d.agentPlans)) d.agentPlans = {};
+  for (const k of Object.keys(d.agentPlans)) if (k < plusDays(day(), -1)) delete d.agentPlans[k];
   db.day = d;
 }
 
@@ -37,10 +39,14 @@ function dayProposal(date) {
   }));
   const open = db.tasks.filter(t => !t.done && t.date && t.date <= date);
   const start = date === day() ? Math.max(8 * 60, nowMin()) : 8 * 60;
+  // Times the agent suggested for this date (evening plan) come first; a time that now collides falls back to the first free slot.
+  const suggested = db.day.agentPlans?.[date]?.times || {};
+  const fits = (at, length) => at >= start && at + length <= 24 * 60 && blocks.every(b => !b.time || at >= dayMin(b.end) || at + length <= dayMin(b.time));
   for (const t of open) {
     const length = 60;
     const kind = kindOf(t.text, TASK_KIND);
-    const at = t.time && /^\d{2}:\d{2}$/.test(t.time) ? dayMin(t.time) : freeSlot(blocks, length, start);
+    const hint = /^\d{2}:\d{2}$/.test(suggested[t.id] || '') ? dayMin(suggested[t.id]) : -1;
+    const at = t.time && /^\d{2}:\d{2}$/.test(t.time) ? dayMin(t.time) : hint >= 0 && fits(hint, length) ? hint : freeSlot(blocks, length, start);
     blocks.push({id: 't:' + t.id, text: t.text, time: at < 0 ? '' : dayTime(at),
       end: at < 0 ? '' : dayTime(at + length), kind, src: 'task', carried: t.date < date,
       postponed: t.postponed || 0});
@@ -207,7 +213,8 @@ function myDay() {
   let h = stuckQuestion();
   const evening = nowMin() >= dayMin(db.day.eveningTime);
   if (evening && db.day.plans[next]?.status !== 'approved') {
-    h += dayProposalCard(next, 'התוכנית למחר מוכנה', '');
+    if (typeof agentEveningPlan === 'function') agentEveningPlan(next);
+    h += dayProposalCard(next, 'התוכנית למחר מוכנה', typeof agentPlanNote === 'function' ? agentPlanNote(next) : '');
   }
   if (!plan || plan.status !== 'approved') {
     return h + dayProposalCard(today, 'התוכנית להיום', '<p class="muted">עוד לא אישרת אותה.</p>');
