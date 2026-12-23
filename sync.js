@@ -155,36 +155,57 @@ function ruleDays(start, rule, last, first = start) {
   return out;
 }
 
+/* End of an event that gives a length (DURATION:PT1H30M, P2D) instead of an end time. */
+function icsDurationEnd(start, text) {
+  const m = String(text || '').trim().match(/^\+?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:\d+S)?)?$/);
+  if (!m) return undefined;
+  const [w, d, h, mi] = m.slice(1).map(x => +x || 0), first = dayIndex(start.date);
+  if (!start.hms) return {...start, date: fromIndex(first + w * 7 + d)};
+  const total = +start.hms.slice(0, 2) * 60 + +start.hms.slice(2, 4) + h * 60 + mi, left = total % 1440;
+  return {...start, date: fromIndex(first + w * 7 + d + Math.floor(total / 1440)),
+    hms: String(Math.floor(left / 60)).padStart(2, '0') + String(left % 60).padStart(2, '0') + start.hms.slice(4, 6)};
+}
+
 function icsParse(raw, from = plusDays(day(), -7), to = plusDays(day(), 90)) {
   raw = raw.replace(/\r?\n[ \t]/g, '');
   const un = v => (v || '').replace(/\\[nN]/g, '\n').replace(/\\([,;\\])/g, '$1');
   const items = [], moved = new Map();
   for (const b of raw.split('BEGIN:VEVENT').slice(1)) {
     const p = {}, ex = [];
-    for (const l of b.split('END:VEVENT')[0].split(/\r?\n/)) {
+    // Reminders sit inside the event with their own title and UID (Google, iCloud); they must not replace the event's.
+    for (const l of b.split('END:VEVENT')[0].replace(/BEGIN:VALARM[\s\S]*?END:VALARM/g, '').split(/\r?\n/)) {
       const i = l.indexOf(':'); if (i <= 0) continue;
       const name = l.slice(0, i).split(';')[0].toUpperCase(), prop = {key: l.slice(0, i), v: l.slice(i + 1)};
       if (name === 'EXDATE') for (const v of prop.v.split(',')) ex.push({key: prop.key, v}); else p[name] = prop;
     }
     const start = p.DTSTART && icsValue(p.DTSTART);
     if (!start || /^CANCELLED$/i.test(p.STATUS?.v || '')) { if (p['RECURRENCE-ID'] && p.UID) moved.set(p.UID.v + '|' + icsValue(p['RECURRENCE-ID'])?.date, null); continue; }
-    const item = {p, start, end: p.DTEND && icsValue(p.DTEND), ex: new Set(ex.map(icsValue).filter(Boolean).map(x => x.date)), uid: p.UID?.v || ''};
+    const item = {p, start, end: p.DTEND ? icsValue(p.DTEND) : icsDurationEnd(start, p.DURATION?.v), ex: new Set(ex.map(icsValue).filter(Boolean).map(x => x.date)), uid: p.UID?.v || ''};
     if (p['RECURRENCE-ID']) { const rid = icsValue(p['RECURRENCE-ID']); if (rid) moved.set(item.uid + '|' + rid.date, item); continue; }
     items.push(item);
   }
   const out = [];
   const emit = (it, dayInZone) => {
     const {start, end, p} = it;
-    let date = dayInZone, time = '', stop = '';
-    if (start.hms) {
-      const a = icsLocal(dayInZone, start.hms, start.zone, start.utc); date = a.date; time = a.time;
-      if (end?.hms) {
-        const shift = dayIndex(end.date) - dayIndex(start.date), b = icsLocal(fromIndex(dayIndex(dayInZone) + shift), end.hms, end.zone, end.utc);
-        if (b.date !== a.date) return; stop = b.time > a.time ? b.time : '';
-      }
-    } else if (end && !end.hms && dayIndex(end.date) - dayIndex(start.date) > 1) return;
-    if (date < from || date > to) return;
-    out.push({text: un(p.SUMMARY?.v) || 'אירוע', date, time, end: stop, address: un(p.LOCATION?.v), repeat: '', until: '', icsUid: it.uid});
+    const put = (date, time, stop) => {
+      if (date < from || date > to) return;
+      out.push({text: un(p.SUMMARY?.v) || 'אירוע', date, time, end: stop, address: un(p.LOCATION?.v), repeat: '', until: '', icsUid: it.uid});
+    };
+    const span = end ? dayIndex(end.date) - dayIndex(start.date) : 0, first = dayIndex(dayInZone);
+    if (!start.hms) { // All day: the end day itself is not included. A holiday or trip shows on each of its days.
+      for (let i = Math.max(0, dayIndex(from) - first); i < Math.max(1, span) && first + i <= dayIndex(to); i++) put(fromIndex(first + i), '', '');
+      return;
+    }
+    const a = icsLocal(dayInZone, start.hms, start.zone, start.utc);
+    if (!end?.hms) { put(a.date, a.time, ''); return; }
+    const b = icsLocal(fromIndex(first + span), end.hms, end.zone, end.utc);
+    if (b.date <= a.date) { put(a.date, a.time, b.time > a.time ? b.time : ''); return; }
+    // Past midnight: one part per day, so each day's plan keeps its own hours taken.
+    const last = dayIndex(b.date);
+    for (let i = Math.max(dayIndex(a.date), dayIndex(from)); i <= Math.min(last, dayIndex(to)); i++) {
+      if (i === last && b.time === '00:00') break;
+      put(fromIndex(i), fromIndex(i) === a.date ? a.time : '00:00', i === last ? b.time : '23:59');
+    }
   };
   for (const it of items) {
     const days = it.p.RRULE ? ruleDays(it.start.date, it.p.RRULE.v, plusDays(to, 1), plusDays(from, -1)) : [it.start.date];
@@ -207,6 +228,13 @@ function applyCalendar(cal, events) {
   cal.synced = Date.now(); cal.count = events.length;
 }
 
+const CAL_ERRORS = {
+  'calendar address not supported': 'הקישור לא מתאים. צריך קישור יומן של Outlook, Google או iCloud',
+  'calendar unavailable': 'היומן לא נפתח. כדאי להעתיק את הקישור שוב מהיומן המקורי',
+  'not a calendar': 'הקישור לא מוביל ליומן. ב־Google צריך את "כתובת סודית בפורמט iCal"',
+  'calendar too large': 'היומן גדול מדי לקריאה'
+};
+
 async function syncCalendars(force) {
   if (!helperReady() || syncBusy || !db.day?.calendars?.length) return;
   const due = db.day.calendars.filter(c => force || !c.synced || Date.now() - c.synced > 30 * 60 * 1000);
@@ -217,11 +245,11 @@ async function syncCalendars(force) {
     for (const cal of due) {
       try {
         const res = await fetch(HELPER_URL + '/ics?url=' + encodeURIComponent(cal.url));
-        if (!res.ok) throw Error();
+        if (!res.ok) throw Error((await res.json().catch(() => null))?.error || '');
         const events = icsParse(await res.text());
         if (typeof activeVault === 'function' && !activeVault(current)) return;
         applyCalendar(cal, events); cal.error = '';
-      } catch { cal.error = 'לא הצלחתי לקרוא את היומן'; }
+      } catch (err) { cal.error = CAL_ERRORS[err?.message] || 'לא הצלחתי לקרוא את היומן'; }
     }
     save(); render();
   } finally { syncBusy = false; }
@@ -232,6 +260,8 @@ function addCalendar(event) {
   const x = Object.fromEntries(new FormData(event.target));
   const url = String(x.url || '').trim();
   if (!/^(https|webcal):\/\//i.test(url)) { alert('הדבק קישור שמתחיל ב־https או webcal'); return; }
+  const same = u => u.replace(/^webcal:/i, 'https:');
+  if (db.day.calendars.some(c => same(c.url) === same(url))) { alert('היומן הזה כבר מחובר'); return; }
   db.day.calendars.push({id: uid(), name: String(x.name || '').trim() || 'יומן', url});
   save(); syncCalendars(true); render();
 }
@@ -257,6 +287,10 @@ function syncSettings() {
     <form onsubmit="addCalendar(event)"><label for="cal-name">שם היומן</label><input id="cal-name" name="name" placeholder="למשל: עבודה">
     <label for="cal-url">קישור יומן פרטי (ICS)</label><input id="cal-url" name="url" required inputmode="url" placeholder="https://...">
     <button class="primary">חיבור יומן</button></form>
+    <details><summary>איפה מוצאים את הקישור?</summary>
+    <p><b>Google:</b> במחשב, calendar.google.com ← הגדרות ← שם היומן ← "שילוב היומן" ← "כתובת סודית בפורמט iCal". לא הכתובת הציבורית.</p>
+    <p><b>iCloud:</b> באפליקציית היומן באייפון, "יומנים" ← כפתור המידע ליד היומן ← "יומן ציבורי" ← שיתוף הקישור. שים לב: כל מי שיש לו את הקישור יכול לראות את כל היומן הזה.</p>
+    <p class="muted">הקישור הוא סודי כמו סיסמה. מדביקים אותו רק כאן.</p></details>
     <button type="button" onclick="syncCalendars(true)">סנכרון עכשיו</button>
     <p class="muted">היומן מחובר לקריאה בלבד. השינויים שתעשה ביומן המקורי יופיעו כאן תוך כחצי שעה.</p></section>`;
 }

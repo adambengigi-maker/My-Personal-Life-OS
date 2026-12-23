@@ -157,7 +157,8 @@ export default {
       const res = await fetch(target.href, {headers: {Accept: 'text/calendar'}, redirect: 'follow'});
       if (!res.ok) return json({error: 'calendar unavailable', status: res.status}, 502, origin);
       const text = await res.text();
-      if (text.length > 2_000_000 || !text.includes('BEGIN:VCALENDAR')) return json({error: 'not a calendar'}, 502, origin);
+      if (text.length > 10_000_000) return json({error: 'calendar too large'}, 502, origin);
+      if (!text.includes('BEGIN:VCALENDAR')) return json({error: 'not a calendar'}, 502, origin);
       return new Response(text, {headers: {...cors(origin), 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store'}});
     }
     return json({error: 'not found'}, 404, origin);
