@@ -380,3 +380,15 @@ def _task_reminder(self):
  self.assertEqual(self.ev("db.tasks.find(t=>t.text==='לדבר עם רואה החשבון').nag"),False)
 
 QA.test_task_reminder=_task_reminder
+
+def _evening_agent_plan(self):
+ self.ev("""const T=tomorrow();db.tasks.push({id:'ep1',text:'אימון ערב',date:T,done:false,subtasks:[]});db.day.eveningTime='14:00';delete db.day.plans[T];
+  const realFetch=window.fetch;window.fetch=(u,o)=>{u=String(u);if(!u.startsWith(HELPER_URL+'/agent/'))return realFetch(u,o);
+   return Promise.resolve(new Response(JSON.stringify({reply:'מחר יום רגוע. האימון בערב.',actions:[{type:'reschedule_task',id:'ep1',date:T,time:'19:00',text:'',remind:false}]}),{status:200}))};go('home')""")
+ card=self.p.locator('section.daycard',has_text='התוכנית למחר')
+ card.locator('.agent-plan').wait_for()
+ self.assertIn('האימון בערב',card.inner_text()); self.assertIn('19:00',card.inner_text())
+ card.get_by_role('button',name='מאשר').click()
+ self.assertEqual(self.ev("db.day.plans[tomorrow()].blocks.find(b=>b.id==='t:ep1').time"),'19:00')
+
+QA.test_evening_agent_plan=_evening_agent_plan

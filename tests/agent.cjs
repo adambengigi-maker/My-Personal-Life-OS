@@ -114,3 +114,22 @@ test('helper reminders: list check, due times per day, kept across re-subscribe,
   a.equal((await post('/nag',{endpoint:s.endpoint,nags:[]})).status,200);
   a.equal(JSON.parse([...kv.values()].find(v=>v.includes('"nags"'))).nags.length,0);
 });
+
+test('evening plan: the agent orders tomorrow on request, its times fill untimed tasks, collisions fall back',async()=>{
+  const r=setup();
+  r(`globalThis.T=tomorrow();db.tasks.push({id:'a1',text:'אימון',date:T,done:false,subtasks:[]},{id:'a2',text:'קניות',date:T,done:false,subtasks:[]},{id:'a3',text:'עם שעה',date:T,time:'08:00',done:false,subtasks:[]});
+     db.events.push({id:'m1',text:'פגישה',date:T,time:'10:00',end:'11:00'});
+     globalThis.sent=null;globalThis.fetch=async(u,o)=>{sent=JSON.parse(o.body);return {ok:true,json:async()=>({reply:'הפגישה ב־10 קבועה, האימון בערב.',actions:[
+       {type:'reschedule_task',id:'a1',date:T,time:'19:00'},{type:'reschedule_task',id:'a2',date:T,time:'10:30'},{type:'reschedule_task',id:'a3',date:T,time:'12:00'},
+       {type:'reschedule_task',id:'a2',date:'2030-01-01',time:'09:00'},{type:'add_task',text:'x',date:T,time:''}]})}}`);
+  await r('agentEveningPlan(T)');
+  a.equal(r('sent.mode'),'plan'); a.match(r('sent.messages[0].text'),/^EVENING_PLAN \d{4}-\d{2}-\d{2}$/);
+  a.deepEqual(JSON.parse(r('JSON.stringify(db.day.agentPlans[T].times)')),{a1:'19:00',a2:'10:30',a3:'12:00'});
+  const at=JSON.parse(r(`JSON.stringify(Object.fromEntries(dayProposal(T).map(b=>[b.id,b.time])))`));
+  a.equal(at['t:a1'],'19:00','the agent time is used');
+  a.equal(at['t:a3'],'08:00','a task with its own time keeps it');
+  a.notEqual(at['t:a2'],'10:30','a suggested time that collides with the meeting is not used');
+  a.equal(r('db.tasks.some(t=>t.text==="x")'),false,'nothing is added without approval');
+  a.match(r('agentPlanNote(T)'),/הפגישה ב־10 קבועה/);
+  r('globalThis.calls=0;fetch=async()=>{calls++;return {ok:true,json:async()=>({reply:"",actions:[]})}}'); await r('agentEveningPlan(T)'); a.equal(r('calls'),0,'asked once per evening unless the person asks again');
+});
