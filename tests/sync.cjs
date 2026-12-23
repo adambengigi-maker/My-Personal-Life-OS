@@ -38,6 +38,35 @@ test('Outlook links: Windows time zones, repeats, skipped and moved meetings',()
   a.deepEqual(on('קורס'),['2026-12-21 17:00','2026-12-28 17:00']);
   a.deepEqual(on('חופש'),['2026-12-24 ']);
 });
+const personal=['BEGIN:VCALENDAR',
+ 'BEGIN:VEVENT','UID:g1','DTSTART;TZID=Asia/Jerusalem:20261221T180000','DTEND;TZID=Asia/Jerusalem:20261221T190000','RRULE:FREQ=WEEKLY;BYDAY=MO','SUMMARY:חוג',
+ 'BEGIN:VALARM','ACTION:EMAIL','UID:alarm-1','SUMMARY:Alarm notification','DESCRIPTION:x','TRIGGER:-P0DT0H30M0S','END:VALARM','END:VEVENT',
+ 'BEGIN:VEVENT','UID:g1','RECURRENCE-ID;TZID=Asia/Jerusalem:20261228T180000','DTSTART;TZID=Asia/Jerusalem:20261229T200000','DTEND;TZID=Asia/Jerusalem:20261229T210000','SUMMARY:חוג (הוזז)',
+ 'BEGIN:VALARM','UID:alarm-2','TRIGGER:-PT15M','END:VALARM','END:VEVENT',
+ 'BEGIN:VEVENT','UID:i1','DTSTART;TZID=Asia/Jerusalem:20261222T093000','DURATION:PT1H45M','SUMMARY:רופא','END:VEVENT',
+ 'BEGIN:VEVENT','UID:i2','DTSTART;VALUE=DATE:20261218','DTEND;VALUE=DATE:20261223','SUMMARY:טיול','END:VEVENT',
+ 'BEGIN:VEVENT','UID:i3','DTSTART;TZID=Asia/Jerusalem:20261223T220000','DTEND;TZID=Asia/Jerusalem:20261224T013000','SUMMARY:מסיבה','END:VEVENT',
+ 'BEGIN:VEVENT','UID:i4','DTSTART;TZID=Asia/Jerusalem:20261225T220000','DTEND;TZID=Asia/Jerusalem:20261226T000000','SUMMARY:סרט','END:VEVENT',
+ 'BEGIN:VEVENT','UID:i5','DTSTART;VALUE=DATE:20261226','DURATION:P1D','SUMMARY:יום הולדת','END:VEVENT',
+ 'END:VCALENDAR'].join('\r\n');
+test('Google and iCloud links: reminders, lengths, trips and events past midnight',()=>{
+  const r=setup(); const ev=JSON.parse(r(`JSON.stringify(icsParse(${JSON.stringify(personal)},'2026-12-20','2027-01-05'))`));
+  const on=t=>ev.filter(e=>e.text===t).map(e=>[e.date,e.time,e.end].join(' ').trim());
+  a.deepEqual(on('חוג'),['2026-12-21 18:00 19:00','2027-01-04 18:00 19:00']);
+  a.deepEqual(on('חוג (הוזז)'),['2026-12-29 20:00 21:00']);
+  a.equal(ev.some(e=>e.text==='Alarm notification'),false);
+  a.deepEqual(on('רופא'),['2026-12-22 09:30 11:15']);
+  a.deepEqual(on('טיול'),['2026-12-20','2026-12-21','2026-12-22']);
+  a.deepEqual(on('מסיבה'),['2026-12-23 22:00 23:59','2026-12-24 00:00 01:30']);
+  a.deepEqual(on('סרט'),['2026-12-25 22:00 23:59']);
+  a.deepEqual(on('יום הולדת'),['2026-12-26']);
+});
+test('the same calendar link is not connected twice',()=>{
+  const r=setup(); r("syncCalendars=()=>{};FormData=class{constructor(t){this.t=t}*[Symbol.iterator](){yield* Object.entries(this.t)}}");
+  const add=u=>r(`addCalendar({preventDefault(){},target:{name:'בית',url:'${u}'}})`);
+  add('webcal://p01-caldav.icloud.com/published/2/dummy'); add('https://p01-caldav.icloud.com/published/2/dummy');
+  a.equal(r('db.day.calendars.length'),1);
+});
 test('a resync replaces only that calendar and keeps ids stable',()=>{
   const r=setup();
   r("db.events=[{id:'mine',text:'שלי',date:'2026-12-16',time:'12:00'}];db.day.calendars=[{id:'c1',name:'עבודה',url:'https://calendar.google.com/x.ics'}]");

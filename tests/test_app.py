@@ -61,6 +61,19 @@ class QA(unittest.TestCase):
   self.tab('bills'); self.ev("financeAction('bills',1)"); self.p.locator('#finItem select[name=account]').select_option('bank'); self.p.locator('#finItem button.primary').click(); self.assertTrue(self.ev('fin().bills[1].done')); self.flush(); self.p.reload(); self.unlock(self.p); self.assertTrue(self.ev('fin().bills[1].done'))
  def test_wait(self):
   self.tab('purchases'); self.ev("financeAction('purchases',1)"); self.assertFalse(self.p.locator('#finItem').is_visible())
+ def test_connect_google_calendar(self):
+  ics='\r\n'.join(['BEGIN:VCALENDAR','BEGIN:VEVENT','UID:g1','DTSTART;TZID=Asia/Jerusalem:20261203T180000','DTEND;TZID=Asia/Jerusalem:20261203T190000','SUMMARY:חוג קרמיקה',
+   'BEGIN:VALARM','SUMMARY:Alarm notification','UID:x','END:VALARM','END:VEVENT','END:VCALENDAR'])
+  self.ev('ics=>{const real=fetch;window.fetch=(u,o)=>String(u).includes("/ics?url=")?Promise.resolve(String(u).includes("dummy-ok")?new Response(ics):new Response(JSON.stringify({error:"not a calendar"}),{status:502})):real(u,o)}'.replace('ics=>','(()=>',1).replace('const real',f'const ics={json.dumps(ics)},real',1)+')()')
+  self.ev("go('settings')")
+  self.p.get_by_text('איפה מוצאים את הקישור?').click()
+  self.assertTrue(self.p.get_by_text('כתובת סודית בפורמט iCal').first.is_visible())
+  for name,url in (('פרטי','https://calendar.google.com/calendar/ical/dummy-ok/basic.ics'),('שגוי','https://calendar.google.com/calendar/embed?src=dummy')):
+   self.p.locator('#cal-name').fill(name); self.p.locator('#cal-url').fill(url)
+   self.p.get_by_role('button',name='חיבור יומן').click()
+   self.p.wait_for_function('n=>db.day.calendars.length===n&&!syncBusy',arg=1 if name=='פרטי' else 2)
+  self.assertIn('הקישור לא מוביל ליומן',self.p.locator('#app').inner_text())
+  self.assertIn('חוג קרמיקה',self.ev('agenda("2026-12-03")')); self.flush()
  def test_calendar_bill(self): self.assertIn('שכר דירה',self.ev('agenda("2026-12-10")'))
  def test_loan_calendar_regression(self): self.assertIn('הלוואה',self.ev('agenda("2026-12-20")'))
  def test_csv(self):
