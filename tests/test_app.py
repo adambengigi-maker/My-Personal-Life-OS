@@ -275,6 +275,46 @@ def _boundary_pause(self):
  self.assertEqual(self.ev('db.boundaries.length'),1)
 QA.test_boundary_pause=_boundary_pause
 
+def _boundary_before_buying(self):
+ self.ev("db.boundaries.push({id:'b1',limit:300,reason:'לחסוך לטיול בקיץ'});normalize();save();go('home')")
+ before=self.ev('db.money.length'); stop=self.p.locator('#boundaryStop')
+ def ask(amount):
+  self.ev("go('home')"); self.p.get_by_role('button',name='בדיקה לפני קנייה').click()
+  self.p.locator('#ask-text').fill('אוזניות'); self.p.locator('#ask-amount').fill(amount); self.p.locator('#ask-check').click()
+ ask('120')
+ self.p.wait_for_function("document.querySelector('#vault-status').textContent.includes('בתוך הגבול')")
+ self.assertFalse(stop.is_visible())
+ ask('650')
+ self.p.locator('#boundary-no').wait_for()
+ self.assertIn('לחסוך לטיול בקיץ',stop.inner_text())
+ self.p.screenshot(path='/tmp/boundary-stop.png')
+ self.p.locator('#boundary-no').click()
+ self.assertEqual(self.ev('db.money.length'),before)
+ ask('650')
+ self.p.locator('#boundary-yes').click()
+ form=self.p.locator('#finTx form'); form.locator('button.primary').wait_for()
+ self.assertEqual(self.ev('db.money.length'),before)
+ self.assertEqual(form.locator('[name=text]').input_value(),'אוזניות')
+ form.locator('button.primary').click()
+ self.p.wait_for_function(f'db.money.length === {before+1}'); self.flush()
+ self.assertFalse(stop.is_visible())
+ # Raising an existing expense above the limit pauses too.
+ self.ev("db.money.push({id:'small',text:'מתנה',date:day(),amount:100,kind:'expense',category:''});save();edit('money',db.money.length-1)")
+ form.locator('[name=amount]').fill('700'); form.locator('button.primary').click()
+ self.p.locator('#boundary-no').click()
+ self.assertEqual(self.ev("Number(db.money.find(x=>x.id==='small').amount)"),100)
+ # Changing the boundary shows the original first and can update the reason; leaving works even with an empty amount.
+ self.ev("go('settings')"); self.p.get_by_role('button',name='שינוי',exact=True).click()
+ self.assertIn('לחסוך לטיול בקיץ',stop.inner_text())
+ self.p.locator('#boundary-new').fill(''); self.p.get_by_role('button',name='להשאיר כמו שהוא').click()
+ self.assertEqual(self.ev('db.boundaries[0].limit'),300)
+ self.p.get_by_role('button',name='שינוי',exact=True).click()
+ self.p.locator('#boundary-new').fill('400'); self.p.locator('#boundary-new-reason').fill('לחסוך לרכב'); self.p.locator('#boundary-change').click()
+ self.p.wait_for_function('db.boundaries[0].limit === 400'); self.flush()
+ self.assertEqual(self.ev('db.boundaries[0].reason'),'לחסוך לרכב')
+ self.assertEqual(self.errors,[])
+QA.test_boundary_before_buying=_boundary_before_buying
+
 def _notification_steps(self):
  # The helper service is stubbed inside the page, so no request can reach the real service
  # (in WebKit, requests can go through the app's service worker and skip Playwright routing).
