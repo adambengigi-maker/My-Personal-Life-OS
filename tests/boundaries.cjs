@@ -25,3 +25,14 @@ test('the strictest crossed boundary is shown',()=>{
   const r=setup();r("db.boundaries.push({id:'a',limit:1000},{id:'b',limit:300});normalize()");
   a.equal(r("purchaseBoundary({kind:'expense',amount:'2000'}).id"),'b');
 });
+test('an edit pauses only when it raises the expense',()=>{
+  const r=setup();
+  a.equal(r("boundaryRaised({amount:'650'},null)"),true);
+  a.equal(r("boundaryRaised({amount:'650'},{amount:'650'})"),false);
+  a.equal(r("boundaryRaised({amount:'650'},{amount:'65',kind:'expense'})"),true);
+  a.equal(r("boundaryRaised({amount:'650'},{amount:'900',kind:'income'})"),true);
+});
+test('the home card appears only when there is a boundary',()=>{
+  const r=setup();a.equal(r('boundaryCard()'),'');
+  r("db.boundaries.push({id:'a',limit:300});normalize()");a.match(r('boundaryCard()'),/בדיקה לפני קנייה/);
+});
